@@ -1,0 +1,11 @@
+services:
+  - type: web
+    name: rpl2026-api
+    runtime: docker
+    plan: free
+    dockerfilePath: ./Dockerfile
+    envVars:
+      - key: RPL_ENV
+        value: production
+      - key: RPL_ALLOWED_ORIGIN
+        value: https://your-vercel-app.vercel.app
