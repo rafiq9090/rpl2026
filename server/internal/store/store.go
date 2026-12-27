@@ -512,7 +512,7 @@ func (s *Store) CreateMatch(ctx context.Context, in CreateMatchInput) (model.Mat
 		return model.MatchLiveSnapshot{}, fmt.Errorf("two distinct teams are required")
 	}
 	if in.OversLimit <= 0 {
-		in.OversLimit = 12
+		in.OversLimit = 14
 	}
 	if in.MaxOversPerBowler <= 0 {
 		in.MaxOversPerBowler = 3
@@ -632,7 +632,7 @@ func (s *Store) GenerateSemiFinals(ctx context.Context, oversLimit, maxOversPerB
 		return 0, fmt.Errorf("need at least 2 teams in Group A and Group B")
 	}
 	if oversLimit <= 0 {
-		oversLimit = 12
+		oversLimit = 14
 	}
 	if maxOversPerBowler <= 0 {
 		maxOversPerBowler = 3
@@ -688,7 +688,7 @@ func (s *Store) GenerateSchedule(ctx context.Context, formatType string, oversLi
 		return 0, err
 	}
 	if oversLimit <= 0 {
-		oversLimit = 12
+		oversLimit = 14
 	}
 	if maxOversPerBowler <= 0 {
 		maxOversPerBowler = 3

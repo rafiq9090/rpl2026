@@ -25,7 +25,7 @@ export default function AdminPage() {
   // Create Match form
   const [teamAId, setTeamAId] = useState('');
   const [teamBId, setTeamBId] = useState('');
-  const [oversLimit, setOversLimit] = useState(12);
+  const [oversLimit, setOversLimit] = useState(14);
   const [maxBowler, setMaxBowler] = useState(3);
   const [venue, setVenue] = useState('Ramchandrapur Field');
   const [scheduledStr, setScheduledStr] = useState(() => toLocalInputValue(Math.floor(Date.now() / 1000) + 3600));
@@ -450,7 +450,7 @@ export default function AdminPage() {
               <div>
                 <label className="text-xs font-bold text-slate-600">Overs Preset</label>
                 <div className="mt-1 flex flex-wrap gap-1.5">
-                  {[6, 8, 10, 12, 16, 20].map((ov) => (
+                  {[6, 8, 10, 12, 14, 16, 20].map((ov) => (
                     <button
                       key={ov}
                       type="button"
