@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import type { Leaderboards, MatchLiveSnapshot, Sponsor, StandingRow, TickerItem } from '../types/rpl';
+import { API_BASE } from './api';
 
 export type ConnectionStatus = 'connected' | 'reconnecting';
 
@@ -24,7 +25,7 @@ export function useMatchStream(matchId: string | undefined, initial: MatchLiveSn
       if (closed) return;
       es?.close();
       setStatus('reconnecting');
-      es = new EventSource(`/api/matches/${encodeURIComponent(matchId)}/stream`);
+      es = new EventSource(`${API_BASE}/api/matches/${encodeURIComponent(matchId)}/stream`);
       es.onopen = () => setStatus('connected');
       es.addEventListener('match_state', (e: MessageEvent) => {
         try {
@@ -81,7 +82,7 @@ export function useTournamentStream(
       if (closed) return;
       es?.close();
       setStatus('reconnecting');
-      es = new EventSource('/api/tournament/stream');
+      es = new EventSource(`${API_BASE}/api/tournament/stream`);
       es.onopen = () => setStatus('connected');
       es.addEventListener('ticker', (e: MessageEvent) => {
         try {

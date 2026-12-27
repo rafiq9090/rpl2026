@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { mediaUrl } from '../lib/api';
 import type { Sponsor } from '../types/rpl';
 
 interface Props {
@@ -29,8 +30,8 @@ function VideoAdCard({
       <div className="relative bg-black">
         <video
           key={sp.id}
-          src={sp.imageUrl}
-          poster={sp.posterUrl || undefined}
+          src={mediaUrl(sp.imageUrl)}
+          poster={sp.posterUrl ? mediaUrl(sp.posterUrl) : undefined}
           autoPlay
           muted={muted}
           loop={!hasMultiple}
@@ -133,7 +134,7 @@ export function SponsorBanner({ sponsors, placement }: Props) {
       <div className="overflow-hidden rounded-xl border border-slate-200 bg-white shadow-xs transition hover:border-[#009270]">
         <div className="relative">
           <img
-            src={current.imageUrl}
+            src={mediaUrl(current.imageUrl)}
             alt={current.name || 'Sponsored Ad'}
             className="block w-full h-auto"
             loading="lazy"

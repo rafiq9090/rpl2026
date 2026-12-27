@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { Link, useLocation } from 'react-router-dom';
-import { apiFetch } from '../lib/api';
+import { API_BASE, apiFetch, mediaUrl } from '../lib/api';
 import type { AuthUser, MatchLiveSnapshot, PlayerInfo, Sponsor, TeamSummary, TickerItem } from '../types/rpl';
 import { Avatar } from '../components/Avatar';
 import { Navbar } from '../components/Navbar';
@@ -214,7 +214,7 @@ export default function AdminPage() {
       const fd = new FormData();
       fd.append('placement', spPlacement);
       fd.append('file', file);
-      const res = await fetch('/api/admin/sponsors/upload', {
+      const res = await fetch(`${API_BASE}/api/admin/sponsors/upload`, {
         method: 'POST',
         credentials: 'include',
         headers: { 'X-RPL-Requested-With': '1' },
@@ -867,7 +867,7 @@ export default function AdminPage() {
                                 sp.mediaType === 'VIDEO' ? (
                                   <span className="rounded bg-slate-900 px-2 py-1 text-[10px] font-bold text-white">VIDEO</span>
                                 ) : (
-                                  <img src={sp.imageUrl} alt={sp.name || 'Ad'} className="h-9 w-auto rounded bg-slate-50 p-0.5" />
+                                  <img src={mediaUrl(sp.imageUrl)} alt={sp.name || 'Ad'} className="h-9 w-auto rounded bg-slate-50 p-0.5" />
                                 )
                               )}
                               <div>

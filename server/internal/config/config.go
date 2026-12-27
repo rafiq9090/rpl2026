@@ -20,9 +20,13 @@ type Config struct {
 }
 
 func Load() Config {
+	port := envOr("RPL_PORT", "")
+	if port == "" {
+		port = envOr("PORT", "8080")
+	}
 	return Config{
 		Env:           envOr("RPL_ENV", "development"),
-		Port:          envOr("RPL_PORT", "8080"),
+		Port:          port,
 		DBPath:        envOr("RPL_DB_PATH", "../data/rpl_2026_27.db"),
 		MediaDir:      envOr("RPL_MEDIA_DIR", "../data/media"),
 		SeasonID:      envOr("RPL_SEASON_ID", "rpl-2026-27"),

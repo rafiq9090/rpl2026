@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { mediaUrl } from '../lib/api';
 
 interface AvatarProps {
   src?: string;
@@ -28,7 +29,7 @@ export function Avatar({ src, name, size = 40, className = '' }: AvatarProps) {
 
   return (
     <img
-      src={src}
+      src={mediaUrl(src)}
       alt={name}
       width={size}
       height={size}

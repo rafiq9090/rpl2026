@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { useParams, useSearchParams } from 'react-router-dom';
-import { apiFetch } from '../lib/api';
+import { apiFetch, mediaUrl } from '../lib/api';
 import { useMatchStream, useTournamentStream } from '../lib/sse';
 import type { MatchLiveSnapshot, Sponsor } from '../types/rpl';
 import { Avatar } from '../components/Avatar';
@@ -109,7 +109,7 @@ export default function OverlayPage() {
             return (
               <div className="flex items-center gap-2 border-l border-white/15 pl-3 text-xs">
                 {ovSp.imageUrl && ovSp.mediaType !== 'VIDEO' && (
-                  <img src={ovSp.imageUrl} alt={ovSp.name || 'Sponsor'} className="h-6 w-auto rounded bg-white px-1" />
+                  <img src={mediaUrl(ovSp.imageUrl)} alt={ovSp.name || 'Sponsor'} className="h-6 w-auto rounded bg-white px-1" />
                 )}
                 {ovSp.name && <span className="font-bold text-amber-300">{ovSp.name}</span>}
               </div>

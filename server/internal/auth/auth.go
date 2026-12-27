@@ -90,6 +90,10 @@ func HashToken(token string) string {
 }
 
 func SetSessionCookie(w http.ResponseWriter, token string, isDev bool) {
+	sameSite := http.SameSiteLaxMode
+	if !isDev {
+		sameSite = http.SameSiteNoneMode
+	}
 	http.SetCookie(w, &http.Cookie{
 		Name:     SessionCookieName,
 		Value:    token,
@@ -97,11 +101,15 @@ func SetSessionCookie(w http.ResponseWriter, token string, isDev bool) {
 		MaxAge:   int(SessionTTL.Seconds()),
 		HttpOnly: true,
 		Secure:   !isDev,
-		SameSite: http.SameSiteLaxMode,
+		SameSite: sameSite,
 	})
 }
 
 func ClearSessionCookie(w http.ResponseWriter, isDev bool) {
+	sameSite := http.SameSiteLaxMode
+	if !isDev {
+		sameSite = http.SameSiteNoneMode
+	}
 	http.SetCookie(w, &http.Cookie{
 		Name:     SessionCookieName,
 		Value:    "",
@@ -109,7 +117,7 @@ func ClearSessionCookie(w http.ResponseWriter, isDev bool) {
 		MaxAge:   -1,
 		HttpOnly: true,
 		Secure:   !isDev,
-		SameSite: http.SameSiteLaxMode,
+		SameSite: sameSite,
 	})
 }
 

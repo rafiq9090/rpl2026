@@ -133,7 +133,38 @@ func (s *Server) Handler() http.Handler {
 	// Static SPA + Pre-compressed + Dynamic OG Injector
 	mux.HandleFunc("GET /", s.handleStaticAndSPA)
 
-	return s.securityHeaders(mux)
+	return s.corsMiddleware(s.securityHeaders(mux))
+}
+
+func (s *Server) corsMiddleware(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		origin := r.Header.Get("Origin")
+		allowed := strings.TrimSpace(s.cfg.AllowedOrigin)
+		if origin != "" && (allowed == "*" || matchesOrigin(origin, allowed)) {
+			w.Header().Set("Access-Control-Allow-Origin", origin)
+			w.Header().Set("Vary", "Origin")
+			w.Header().Set("Access-Control-Allow-Credentials", "true")
+			w.Header().Set("Access-Control-Allow-Headers", "Content-Type, X-RPL-Requested-With")
+			w.Header().Set("Access-Control-Allow-Methods", "GET, POST, PUT, PATCH, DELETE, OPTIONS")
+		}
+		if r.Method == http.MethodOptions {
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+func matchesOrigin(origin, allowedCSV string) bool {
+	if allowedCSV == "" {
+		return false
+	}
+	for _, part := range strings.Split(allowedCSV, ",") {
+		if strings.EqualFold(strings.TrimSpace(part), origin) {
+			return true
+		}
+	}
+	return false
 }
 
 func (s *Server) wrapREST(h http.HandlerFunc) http.HandlerFunc {
