@@ -1,6 +1,6 @@
 # Binaries & build artifacts
-rpl-server
-rpl-server.exe
+/rpl-server
+/rpl-server.exe
 *.exe
 
 # Node dependencies
