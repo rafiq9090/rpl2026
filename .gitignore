@@ -1,0 +1,16 @@
+# Binaries & build artifacts
+rpl-server
+rpl-server.exe
+*.exe
+
+# Node dependencies
+web/node_modules/
+
+# SQLite transient WAL/SHM files & backups
+data/*.db-wal
+data/*.db-shm
+data/backups/
+
+# Environment & secrets
+.env
+.env.*
