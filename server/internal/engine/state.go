@@ -127,8 +127,8 @@ func ComputeMatchState(cfg model.MatchConfig, events []model.MatchEvent) (model.
 		MaxOversPerBowler: cfg.MaxOversPerBowler,
 		TeamA:             cfg.TeamA,
 		TeamB:             cfg.TeamB,
-		TeamAXI:           append([]string(nil), cfg.TeamAXI...),
-		TeamBXI:           append([]string(nil), cfg.TeamBXI...),
+		TeamAXI:           nonNilStrings(cfg.TeamAXI),
+		TeamBXI:           nonNilStrings(cfg.TeamBXI),
 		ResultSummary:     cfg.ResultSummary,
 		WinnerTeamID:      cfg.WinnerTeamID,
 		PotmPlayerID:      cfg.PotmPlayerID,
@@ -686,7 +686,9 @@ func ComputeMatchState(cfg model.MatchConfig, events []model.MatchEvent) (model.
 		snap.CRR = formatRate(activeInn.runs, activeInn.balls)
 		snap.IsFreeHit = activeInn.isFreeHit
 		snap.LastCompletedOverBowlerID = activeInn.lastCompletedOverBowlerID
-		snap.RecentBalls = append([]model.BallChip(nil), activeInn.recentBalls...)
+		if len(activeInn.recentBalls) > 0 {
+			snap.RecentBalls = append([]model.BallChip(nil), activeInn.recentBalls...)
+		}
 		snap.LastWicket = activeInn.lastWicket
 		snap.NeedsOpeners = !activeInn.openersSet
 		snap.NeedsBowler = !activeInn.completed && (activeInn.bowlerID == "" || (activeInn.curOverBalls == 0 && activeInn.balls > 0 && activeInn.lastCompletedOverBowlerID == activeInn.bowlerID))
@@ -846,6 +848,13 @@ func isBowlerWicket(wType string) bool {
 	default:
 		return false
 	}
+}
+
+func nonNilStrings(in []string) []string {
+	if len(in) == 0 {
+		return []string{}
+	}
+	return append([]string(nil), in...)
 }
 
 func formatHowOut(cfg model.MatchConfig, wType, bowlerID, fielderID string) string {

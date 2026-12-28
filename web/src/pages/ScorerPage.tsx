@@ -309,7 +309,7 @@ export default function ScorerPage() {
                 </span>
               </div>
             )}
-            {activeSnap.recentBalls.length > 0 && (
+            {activeSnap.recentBalls && activeSnap.recentBalls.length > 0 && (
               <div className="mt-2 flex items-center gap-1.5 overflow-x-auto border-t border-slate-100 pt-2">
                 {activeSnap.recentBalls.slice(-6).map((c) => (
                   <BallChipPill key={c.seq} chip={c} />

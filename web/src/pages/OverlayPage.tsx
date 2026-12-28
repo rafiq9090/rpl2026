@@ -99,7 +99,7 @@ export default function OverlayPage() {
           </div>
 
           <div className="flex items-center gap-1">
-            {snapshot.recentBalls.slice(-6).map((c) => (
+            {(snapshot.recentBalls || []).slice(-6).map((c) => (
               <BallChipPill key={c.seq} chip={c} />
             ))}
           </div>

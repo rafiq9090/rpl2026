@@ -166,7 +166,7 @@ export function MatchCenterPage() {
                     }).format(new Date(snapshot.scheduledAt * 1000))} • Overs limit: ${snapshot.oversLimit}`
                   : `Overs limit: ${snapshot.oversLimit}`)}
             </div>
-            {snapshot.recentBalls.length > 0 && (
+            {snapshot.recentBalls && snapshot.recentBalls.length > 0 && (
               <div className="flex items-center gap-1.5 overflow-x-auto">
                 {snapshot.recentBalls.slice(-8).map((c) => (
                   <BallChipPill key={c.seq} chip={c} />
