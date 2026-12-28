@@ -17,7 +17,6 @@ export function MatchCenterPage() {
   const [commFilter, setCommFilter] = useState<'all' | 'wickets' | 'boundaries'>('all');
   const [squads, setSquads] = useState<{ a: PlayerInfo[]; b: PlayerInfo[] }>({ a: [], b: [] });
   const [sponsors, setSponsors] = useState<Sponsor[]>([]);
-  const [copied, setCopied] = useState(false);
   const [error, setError] = useState('');
 
   useEffect(() => {
@@ -78,35 +77,6 @@ export function MatchCenterPage() {
             <span className="font-semibold">
               Match #{snapshot.matchNumber} • {snapshot.stage} • {snapshot.venue}
             </span>
-            <div className="flex items-center gap-2">
-              <button
-                onClick={() => {
-                  const url = window.location.href;
-                  if (navigator.share) {
-                    navigator.share({ title: `${snapshot.teamA.shortName} vs ${snapshot.teamB.shortName} — RPL 2026–27`, url }).catch(() => {});
-                  } else {
-                    navigator.clipboard?.writeText(url);
-                    setCopied(true);
-                    setTimeout(() => setCopied(false), 2000);
-                  }
-                }}
-                className="rounded border border-slate-200 px-2 py-0.5 text-[11px] font-semibold text-slate-600 hover:bg-slate-50"
-              >
-                {copied ? 'Copied!' : 'Share'}
-              </button>
-              <Link
-                to={`/overlay/${snapshot.matchId}`}
-                className="rounded border border-slate-200 px-2 py-0.5 text-[11px] font-semibold text-slate-600 hover:bg-slate-50"
-              >
-                Overlay
-              </Link>
-              <Link
-                to={`/scorer/${snapshot.matchId}`}
-                className="rounded bg-[#009270] px-2.5 py-0.5 text-[11px] font-semibold text-white hover:bg-[#007a5e]"
-              >
-                Scorer Pad
-              </Link>
-            </div>
           </div>
 
           <div className="mt-3 flex flex-wrap items-end justify-between gap-4">
