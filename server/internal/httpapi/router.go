@@ -1,7 +1,10 @@
 package httpapi
 
 import (
+	"bytes"
 	"context"
+	"crypto/sha1"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -13,7 +16,9 @@ import (
 	"io"
 	"io/fs"
 	"mime"
+	"mime/multipart"
 	"net/http"
+	"net/url"
 	"os"
 	"path"
 	"path/filepath"
@@ -751,7 +756,6 @@ func (s *Server) handleUploadSponsorImage(w http.ResponseWriter, r *http.Request
 			case "OVERLAY":
 				dstImg = coverCropResize(srcImg, 240, 60)
 			default:
-				// Wide banner: scale to 1120px width; if taller than 3:1, crop to 1120x220 so text isn't clipped
 				sb := srcImg.Bounds()
 				sw, sh := sb.Dx(), sb.Dy()
 				if sw > 0 && sh > 0 && sw >= sh*3 {
@@ -764,23 +768,48 @@ func (s *Server) handleUploadSponsorImage(w http.ResponseWriter, r *http.Request
 					dstImg = coverCropResize(srcImg, 1120, 220)
 				}
 			}
-			name := fmt.Sprintf("sp_%d.png", time.Now().UnixNano())
-			dstPath := filepath.Join(dir, name)
-			dst, err := os.Create(dstPath)
-			if err != nil {
+			var buf bytes.Buffer
+			if err := (&png.Encoder{CompressionLevel: png.BestCompression}).Encode(&buf, dstImg); err != nil {
 				writeError(w, http.StatusInternalServerError, err.Error())
 				return
 			}
-			defer dst.Close()
-			if err := (&png.Encoder{CompressionLevel: png.BestCompression}).Encode(dst, dstImg); err != nil {
+			if s.cfg.CloudinaryURL != "" {
+				cloudURL, err := uploadToCloudinary(r.Context(), s.cfg.CloudinaryURL, "image", "sponsor.png", buf.Bytes())
+				if err != nil {
+					writeError(w, http.StatusBadGateway, "cloudinary upload failed: "+err.Error())
+					return
+				}
+				writeJSON(w, http.StatusCreated, map[string]any{"url": cloudURL, "mediaType": "IMAGE"})
+				return
+			}
+			name := fmt.Sprintf("sp_%d.png", time.Now().UnixNano())
+			if err := os.WriteFile(filepath.Join(dir, name), buf.Bytes(), 0o644); err != nil {
 				writeError(w, http.StatusInternalServerError, err.Error())
 				return
 			}
 			writeJSON(w, http.StatusCreated, map[string]any{"url": "/media/sponsors/" + name, "mediaType": "IMAGE"})
 			return
 		}
-		// Fallback to raw save if image format (e.g. webp) wasn't decoded
 		_, _ = file.Seek(0, io.SeekStart)
+	}
+
+	if s.cfg.CloudinaryURL != "" {
+		rawBytes, err := io.ReadAll(file)
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, err.Error())
+			return
+		}
+		resType := "image"
+		if mediaType == "VIDEO" {
+			resType = "video"
+		}
+		cloudURL, err := uploadToCloudinary(r.Context(), s.cfg.CloudinaryURL, resType, hdr.Filename, rawBytes)
+		if err != nil {
+			writeError(w, http.StatusBadGateway, "cloudinary upload failed: "+err.Error())
+			return
+		}
+		writeJSON(w, http.StatusCreated, map[string]any{"url": cloudURL, "mediaType": mediaType})
+		return
 	}
 
 	name := fmt.Sprintf("sp_%d%s", time.Now().UnixNano(), ext)
@@ -815,6 +844,66 @@ func coverCropResize(src image.Image, dstW, dstH int) *image.RGBA {
 	dst := image.NewRGBA(image.Rect(0, 0, dstW, dstH))
 	draw.CatmullRom.Scale(dst, dst.Bounds(), src, cropRect, draw.Over, nil)
 	return dst
+}
+
+func uploadToCloudinary(ctx context.Context, rawURL, resourceType, filename string, data []byte) (string, error) {
+	u, err := url.Parse(rawURL)
+	if err != nil || u.Host == "" || u.User == nil {
+		return "", fmt.Errorf("invalid CLOUDINARY_URL")
+	}
+	apiKey := u.User.Username()
+	apiSecret, _ := u.User.Password()
+	cloudName := u.Host
+	ts := strconv.FormatInt(time.Now().Unix(), 10)
+
+	sigRaw := fmt.Sprintf("folder=rpl_sponsors&timestamp=%s%s", ts, apiSecret)
+	sum := sha1.Sum([]byte(sigRaw))
+	sig := hex.EncodeToString(sum[:])
+
+	var body bytes.Buffer
+	mw := multipart.NewWriter(&body)
+	_ = mw.WriteField("api_key", apiKey)
+	_ = mw.WriteField("timestamp", ts)
+	_ = mw.WriteField("folder", "rpl_sponsors")
+	_ = mw.WriteField("signature", sig)
+	fw, err := mw.CreateFormFile("file", filename)
+	if err != nil {
+		return "", err
+	}
+	if _, err := fw.Write(data); err != nil {
+		return "", err
+	}
+	_ = mw.Close()
+
+	endpoint := fmt.Sprintf("https://api.cloudinary.com/v1_1/%s/%s/upload", cloudName, resourceType)
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, &body)
+	if err != nil {
+		return "", err
+	}
+	req.Header.Set("Content-Type", mw.FormDataContentType())
+
+	resp, err := (&http.Client{Timeout: 30 * time.Second}).Do(req)
+	if err != nil {
+		return "", err
+	}
+	defer resp.Body.Close()
+
+	var out struct {
+		SecureURL string `json:"secure_url"`
+		Error     *struct {
+			Message string `json:"message"`
+		} `json:"error"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&out); err != nil {
+		return "", err
+	}
+	if out.Error != nil && out.Error.Message != "" {
+		return "", errors.New(out.Error.Message)
+	}
+	if out.SecureURL == "" {
+		return "", fmt.Errorf("empty secure_url from cloudinary")
+	}
+	return out.SecureURL, nil
 }
 
 // --- Static SPA + Pre-Compressed Assets + Dynamic OG Tag Injector ---

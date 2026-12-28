@@ -15,6 +15,7 @@ type Config struct {
 	AdminUser     string
 	AdminPass     string
 	AllowedOrigin string
+	CloudinaryURL string
 	MaxSSEClients int
 	MaxSSEPerIP   int
 }
@@ -33,6 +34,7 @@ func Load() Config {
 		AdminUser:     envOr("RPL_ADMIN_USER", "admin"),
 		AdminPass:     strings.TrimSpace(os.Getenv("RPL_ADMIN_PASS")),
 		AllowedOrigin: envOr("RPL_ALLOWED_ORIGIN", ""),
+		CloudinaryURL: envOr("CLOUDINARY_URL", ""),
 		MaxSSEClients: envIntOr("MAX_SSE_CLIENTS", 10000),
 		MaxSSEPerIP:   envIntOr("MAX_SSE_PER_IP", 150),
 	}
