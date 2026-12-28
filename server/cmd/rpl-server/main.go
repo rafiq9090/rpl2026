@@ -10,6 +10,7 @@ import (
 	"syscall"
 	"time"
 
+	"rpl-live-score/internal/backup"
 	"rpl-live-score/internal/config"
 	"rpl-live-score/internal/db"
 	"rpl-live-score/internal/httpapi"
@@ -19,6 +20,12 @@ import (
 
 func main() {
 	cfg := config.Load()
+
+	bkp := backup.NewManager(cfg.SupabaseURL, cfg.SupabaseServiceKey, cfg.DBPath)
+	if err := bkp.RestoreIfExists(context.Background()); err != nil {
+		log.Printf("warning: supabase restore failed: %v", err)
+	}
+
 	pools, err := db.Open(cfg.DBPath)
 	if err != nil {
 		log.Fatalf("open db: %v", err)
@@ -27,6 +34,8 @@ func main() {
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
+
+	bkp.Start(ctx, pools.Writer)
 
 	st := store.New(pools, cfg.SeasonID)
 	hub := realtime.NewHub(ctx, cfg.MaxSSEClients, cfg.MaxSSEPerIP)
@@ -64,7 +73,7 @@ func main() {
 		}
 	}()
 
-	api := httpapi.New(cfg, pools, st, hub)
+	api := httpapi.New(cfg, pools, st, hub, bkp)
 	srv := &http.Server{
 		Addr:              ":" + cfg.Port,
 		Handler:           api.Handler(),
@@ -86,4 +95,7 @@ func main() {
 	shutCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	_ = srv.Shutdown(shutCtx)
+	if err := bkp.BackupNow(shutCtx); err != nil {
+		log.Printf("warning: final supabase backup failed: %v", err)
+	}
 }

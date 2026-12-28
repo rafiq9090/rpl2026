@@ -14,9 +14,11 @@ type Config struct {
 	SeasonID      string
 	AdminUser     string
 	AdminPass     string
-	AllowedOrigin string
-	CloudinaryURL string
-	MaxSSEClients int
+	AllowedOrigin      string
+	CloudinaryURL      string
+	SupabaseURL        string
+	SupabaseServiceKey string
+	MaxSSEClients      int
 	MaxSSEPerIP   int
 }
 
@@ -33,9 +35,11 @@ func Load() Config {
 		SeasonID:      envOr("RPL_SEASON_ID", "rpl-2026-27"),
 		AdminUser:     envOr("RPL_ADMIN_USER", "admin"),
 		AdminPass:     strings.TrimSpace(os.Getenv("RPL_ADMIN_PASS")),
-		AllowedOrigin: envOr("RPL_ALLOWED_ORIGIN", ""),
-		CloudinaryURL: envOr("CLOUDINARY_URL", ""),
-		MaxSSEClients: envIntOr("MAX_SSE_CLIENTS", 10000),
+		AllowedOrigin:      envOr("RPL_ALLOWED_ORIGIN", ""),
+		CloudinaryURL:      envOr("CLOUDINARY_URL", ""),
+		SupabaseURL:        envOr("SUPABASE_URL", ""),
+		SupabaseServiceKey: envOr("SUPABASE_SERVICE_ROLE_KEY", ""),
+		MaxSSEClients:      envIntOr("MAX_SSE_CLIENTS", 10000),
 		MaxSSEPerIP:   envIntOr("MAX_SSE_PER_IP", 150),
 	}
 }

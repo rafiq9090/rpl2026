@@ -30,6 +30,7 @@ import (
 	"golang.org/x/image/draw"
 
 	"rpl-live-score/internal/auth"
+	"rpl-live-score/internal/backup"
 	"rpl-live-score/internal/config"
 	"rpl-live-score/internal/db"
 	"rpl-live-score/internal/engine"
@@ -44,6 +45,7 @@ type Server struct {
 	pools     *db.Pools
 	store     *store.Store
 	hub       *realtime.Hub
+	backup    *backup.Manager
 	staticFS  fs.FS
 	ogPrefix  []byte
 	ogSuffix  []byte
@@ -51,13 +53,14 @@ type Server struct {
 	scorerLim *rateLimiter
 }
 
-func New(cfg config.Config, pools *db.Pools, st *store.Store, hub *realtime.Hub) *Server {
+func New(cfg config.Config, pools *db.Pools, st *store.Store, hub *realtime.Hub, bkp *backup.Manager) *Server {
 	prefix, suffix := staticembed.SplitIndexHTML()
 	return &Server{
 		cfg:       cfg,
 		pools:     pools,
 		store:     st,
 		hub:       hub,
+		backup:    bkp,
 		staticFS:  staticembed.FS(),
 		ogPrefix:  prefix,
 		ogSuffix:  suffix,
@@ -121,6 +124,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/admin/sponsors/upload", s.wrapREST(s.requireAdmin(s.handleUploadSponsorImage)))
 	mux.HandleFunc("PATCH /api/admin/sponsors/{id}", s.wrapREST(s.requireAdmin(s.handleUpdateSponsor)))
 	mux.HandleFunc("DELETE /api/admin/sponsors/{id}", s.wrapREST(s.requireAdmin(s.handleDeleteSponsor)))
+	mux.HandleFunc("POST /api/admin/backup", s.wrapREST(s.requireAdmin(s.handleManualBackup)))
 
 	// Scorer
 	mux.HandleFunc("POST /api/matches/{id}/lock", s.wrapREST(s.requireScorerOrAdmin(s.handleScorerLock)))
@@ -649,6 +653,21 @@ func (s *Server) broadcastTournament(ctx context.Context) {
 	if sponsors, err := s.store.ListSponsors(ctx, true); err == nil {
 		_ = s.hub.PublishTournament("sponsors", sponsors)
 	}
+	if s.backup != nil {
+		s.backup.NotifyWrite()
+	}
+}
+
+func (s *Server) handleManualBackup(w http.ResponseWriter, r *http.Request, u *auth.User) {
+	if s.backup == nil || !s.backup.Enabled() {
+		writeError(w, http.StatusBadRequest, "supabase backup not configured")
+		return
+	}
+	if err := s.backup.BackupNow(r.Context()); err != nil {
+		writeError(w, http.StatusBadGateway, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
 }
 
 func (s *Server) handlePublicSponsors(w http.ResponseWriter, r *http.Request) {
