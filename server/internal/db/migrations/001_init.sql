@@ -19,6 +19,7 @@ CREATE TABLE IF NOT EXISTS teams (
     group_name  TEXT NOT NULL DEFAULT 'A',
     primary_hex TEXT NOT NULL DEFAULT '#009270',
     logo_url    TEXT NOT NULL DEFAULT '',
+    banner_url  TEXT NOT NULL DEFAULT '',
     created_at  INTEGER NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_teams_season ON teams(season_id, group_name);

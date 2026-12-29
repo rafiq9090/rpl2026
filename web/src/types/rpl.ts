@@ -6,6 +6,7 @@ export interface TeamSummary {
   groupName: string;
   primaryHex: string;
   logoUrl: string;
+  bannerUrl?: string;
 }
 
 export interface PlayerInfo {

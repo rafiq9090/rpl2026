@@ -9,6 +9,7 @@ type TeamSummary struct {
 	GroupName  string `json:"groupName"`
 	PrimaryHex string `json:"primaryHex"`
 	LogoURL    string `json:"logoUrl"`
+	BannerURL  string `json:"bannerUrl,omitempty"`
 }
 
 // PlayerInfo holds player metadata used by the engine, squads, and profiles.

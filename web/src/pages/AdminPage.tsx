@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { API_BASE, apiFetch, mediaUrl } from '../lib/api';
 import type { AuthUser, MatchLiveSnapshot, PlayerInfo, Sponsor, TeamSummary, TickerItem } from '../types/rpl';
+import { AdminTeamsPanel } from '../components/AdminTeamsPanel';
 import { Avatar } from '../components/Avatar';
 import { Navbar } from '../components/Navbar';
 
@@ -75,7 +76,7 @@ export default function AdminPage() {
   const [spUploading, setSpUploading] = useState(false);
 
   const { hash } = useLocation();
-  const activeTab = hash === '#sponsors' ? 'sponsors' : 'matches';
+  const activeTab = hash === '#sponsors' ? 'sponsors' : hash === '#teams' ? 'teams' : 'matches';
 
   useEffect(() => {
     apiFetch<{ user: AuthUser }>('/api/auth/me')
@@ -694,6 +695,16 @@ export default function AdminPage() {
             ))}
           </div>
         </div>
+        )}
+
+        {/* Teams & Players Manager */}
+        {activeTab === 'teams' && user.role === 'ADMIN' && (
+          <AdminTeamsPanel
+            teams={teams}
+            onRefresh={refreshData}
+            onSuccess={showSuccess}
+            onError={showError}
+          />
         )}
 
         {/* Sponsor Ads Control */}

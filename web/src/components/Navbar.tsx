@@ -57,10 +57,18 @@ export function Navbar({ sseStatus }: Props) {
               <Link
                 to="/admin"
                 className={`whitespace-nowrap rounded px-3 py-1.5 text-xs font-semibold transition sm:text-sm ${
-                  hash !== '#sponsors' ? 'bg-[#009270] text-white' : 'text-slate-300 hover:bg-white/10 hover:text-white'
+                  hash !== '#sponsors' && hash !== '#teams' ? 'bg-[#009270] text-white' : 'text-slate-300 hover:bg-white/10 hover:text-white'
                 }`}
               >
                 Matches &amp; Setup
+              </Link>
+              <Link
+                to="/admin#teams"
+                className={`whitespace-nowrap rounded px-3 py-1.5 text-xs font-semibold transition sm:text-sm ${
+                  hash === '#teams' ? 'bg-[#009270] text-white' : 'text-slate-300 hover:bg-white/10 hover:text-white'
+                }`}
+              >
+                Teams &amp; Players
               </Link>
               <Link
                 to="/admin#sponsors"

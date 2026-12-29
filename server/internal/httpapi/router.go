@@ -118,6 +118,13 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("PUT /api/admin/matches/{id}/setup", s.wrapREST(s.requireScorerOrAdmin(s.handleMatchSetup)))
 	mux.HandleFunc("POST /api/admin/matches/{id}/complete", s.wrapREST(s.requireAdmin(s.handleCompleteMatch)))
 	mux.HandleFunc("POST /api/admin/users", s.wrapREST(s.requireAdmin(s.handleCreateUser)))
+	mux.HandleFunc("POST /api/admin/teams", s.wrapREST(s.requireAdmin(s.handleCreateTeam)))
+	mux.HandleFunc("PATCH /api/admin/teams/{id}", s.wrapREST(s.requireAdmin(s.handleUpdateTeam)))
+	mux.HandleFunc("DELETE /api/admin/teams/{id}", s.wrapREST(s.requireAdmin(s.handleDeleteTeam)))
+	mux.HandleFunc("POST /api/admin/players", s.wrapREST(s.requireAdmin(s.handleCreatePlayer)))
+	mux.HandleFunc("PATCH /api/admin/players/{id}", s.wrapREST(s.requireAdmin(s.handleUpdatePlayer)))
+	mux.HandleFunc("DELETE /api/admin/players/{id}", s.wrapREST(s.requireAdmin(s.handleDeletePlayer)))
+	mux.HandleFunc("POST /api/admin/media/upload", s.wrapUpload(s.requireAdmin(s.handleUploadMedia)))
 	mux.HandleFunc("GET /api/admin/sponsors", s.wrapREST(s.requireAdmin(s.handleAdminSponsors)))
 	mux.HandleFunc("POST /api/admin/sponsors", s.wrapREST(s.requireAdmin(s.handleCreateSponsor)))
 	mux.HandleFunc("POST /api/admin/sponsors/upload", s.wrapUpload(s.requireAdmin(s.handleUploadSponsorImage)))
@@ -716,6 +723,171 @@ func (s *Server) handleAdminSponsors(w http.ResponseWriter, r *http.Request, u *
 	writeJSON(w, http.StatusOK, map[string]any{"sponsors": items})
 }
 
+func (s *Server) handleCreateTeam(w http.ResponseWriter, r *http.Request, u *auth.User) {
+	var in store.TeamInput
+	if err := decodeJSON(w, r, &in); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	team, err := s.store.CreateTeam(r.Context(), in)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	s.broadcastTournament(r.Context())
+	writeJSON(w, http.StatusCreated, map[string]any{"team": team})
+}
+
+func (s *Server) handleUpdateTeam(w http.ResponseWriter, r *http.Request, u *auth.User) {
+	var in store.UpdateTeamInput
+	if err := decodeJSON(w, r, &in); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	team, err := s.store.UpdateTeam(r.Context(), r.PathValue("id"), in)
+	if errors.Is(err, store.ErrNotFound) {
+		writeError(w, http.StatusNotFound, "team not found")
+		return
+	}
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	s.broadcastTournament(r.Context())
+	writeJSON(w, http.StatusOK, map[string]any{"team": team})
+}
+
+func (s *Server) handleDeleteTeam(w http.ResponseWriter, r *http.Request, u *auth.User) {
+	if err := s.store.DeleteTeam(r.Context(), r.PathValue("id")); err != nil {
+		if errors.Is(err, store.ErrNotFound) {
+			writeError(w, http.StatusNotFound, "team not found")
+			return
+		}
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	s.broadcastTournament(r.Context())
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
+}
+
+func (s *Server) handleCreatePlayer(w http.ResponseWriter, r *http.Request, u *auth.User) {
+	var in store.PlayerInput
+	if err := decodeJSON(w, r, &in); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	player, err := s.store.CreatePlayer(r.Context(), in)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	s.broadcastTournament(r.Context())
+	writeJSON(w, http.StatusCreated, map[string]any{"player": player})
+}
+
+func (s *Server) handleUpdatePlayer(w http.ResponseWriter, r *http.Request, u *auth.User) {
+	var in store.UpdatePlayerInput
+	if err := decodeJSON(w, r, &in); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	player, err := s.store.UpdatePlayer(r.Context(), r.PathValue("id"), in)
+	if errors.Is(err, store.ErrNotFound) {
+		writeError(w, http.StatusNotFound, "player not found")
+		return
+	}
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	s.broadcastTournament(r.Context())
+	writeJSON(w, http.StatusOK, map[string]any{"player": player})
+}
+
+func (s *Server) handleDeletePlayer(w http.ResponseWriter, r *http.Request, u *auth.User) {
+	if err := s.store.DeletePlayer(r.Context(), r.PathValue("id")); err != nil {
+		if errors.Is(err, store.ErrNotFound) {
+			writeError(w, http.StatusNotFound, "player not found")
+			return
+		}
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	s.broadcastTournament(r.Context())
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
+}
+
+func (s *Server) handleUploadMedia(w http.ResponseWriter, r *http.Request, u *auth.User) {
+	r.Body = http.MaxBytesReader(w, r.Body, 10<<20)
+	if err := r.ParseMultipartForm(10 << 20); err != nil {
+		writeError(w, http.StatusBadRequest, "file too large (max 10 MB)")
+		return
+	}
+	file, hdr, err := r.FormFile("file")
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "missing file")
+		return
+	}
+	defer file.Close()
+
+	ext := strings.ToLower(filepath.Ext(hdr.Filename))
+	switch ext {
+	case ".png", ".jpg", ".jpeg", ".webp":
+	default:
+		writeError(w, http.StatusBadRequest, "unsupported format (use png, jpg, or webp)")
+		return
+	}
+
+	kind := strings.ToLower(strings.TrimSpace(r.FormValue("kind")))
+	subDir := "uploads"
+	dstW, dstH := 256, 256
+	switch kind {
+	case "team_logo":
+		subDir = "teams"
+		dstW, dstH = 256, 256
+	case "team_banner":
+		subDir = "teams"
+		dstW, dstH = 1200, 320
+	case "player_photo":
+		subDir = "players"
+		dstW, dstH = 256, 256
+	}
+
+	srcImg, _, err := image.Decode(file)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "invalid image file")
+		return
+	}
+	dstImg := coverCropResize(srcImg, dstW, dstH)
+	var buf bytes.Buffer
+	if err := (&png.Encoder{CompressionLevel: png.BestCompression}).Encode(&buf, dstImg); err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+
+	if s.cfg.CloudinaryURL != "" {
+		cloudURL, err := uploadToCloudinaryFolder(r.Context(), s.cfg.CloudinaryURL, "image", "rpl_media", kind+".png", buf.Bytes())
+		if err != nil {
+			writeError(w, http.StatusBadGateway, "cloudinary upload failed: "+err.Error())
+			return
+		}
+		writeJSON(w, http.StatusCreated, map[string]any{"url": cloudURL})
+		return
+	}
+
+	dir := filepath.Join(s.cfg.MediaDir, subDir)
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	name := fmt.Sprintf("%s_%d.png", kind, time.Now().UnixNano())
+	if err := os.WriteFile(filepath.Join(dir, name), buf.Bytes(), 0o644); err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusCreated, map[string]any{"url": "/media/" + subDir + "/" + name})
+}
+
 func (s *Server) handleCreateSponsor(w http.ResponseWriter, r *http.Request, u *auth.User) {
 	var in store.SponsorInput
 	if err := decodeJSON(w, r, &in); err != nil {
@@ -901,6 +1073,10 @@ func coverCropResize(src image.Image, dstW, dstH int) *image.RGBA {
 }
 
 func uploadToCloudinary(ctx context.Context, rawURL, resourceType, filename string, data []byte) (string, error) {
+	return uploadToCloudinaryFolder(ctx, rawURL, resourceType, "rpl_sponsors", filename, data)
+}
+
+func uploadToCloudinaryFolder(ctx context.Context, rawURL, resourceType, folder, filename string, data []byte) (string, error) {
 	u, err := url.Parse(rawURL)
 	if err != nil || u.Host == "" || u.User == nil {
 		return "", fmt.Errorf("invalid CLOUDINARY_URL")
@@ -910,7 +1086,7 @@ func uploadToCloudinary(ctx context.Context, rawURL, resourceType, filename stri
 	cloudName := u.Host
 	ts := strconv.FormatInt(time.Now().Unix(), 10)
 
-	sigRaw := fmt.Sprintf("folder=rpl_sponsors&timestamp=%s%s", ts, apiSecret)
+	sigRaw := fmt.Sprintf("folder=%s&timestamp=%s%s", folder, ts, apiSecret)
 	sum := sha1.Sum([]byte(sigRaw))
 	sig := hex.EncodeToString(sum[:])
 
@@ -918,7 +1094,7 @@ func uploadToCloudinary(ctx context.Context, rawURL, resourceType, filename stri
 	mw := multipart.NewWriter(&body)
 	_ = mw.WriteField("api_key", apiKey)
 	_ = mw.WriteField("timestamp", ts)
-	_ = mw.WriteField("folder", "rpl_sponsors")
+	_ = mw.WriteField("folder", folder)
 	_ = mw.WriteField("signature", sig)
 	fw, err := mw.CreateFormFile("file", filename)
 	if err != nil {

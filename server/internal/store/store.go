@@ -110,7 +110,7 @@ func (s *Store) CreateUser(ctx context.Context, username, displayName, role, pas
 
 func (s *Store) ListTeams(ctx context.Context) ([]model.TeamSummary, error) {
 	rows, err := s.pools.Reader.QueryContext(ctx, `
-		SELECT id, name, name_bn, short_name, group_name, primary_hex, logo_url
+		SELECT id, name, name_bn, short_name, group_name, primary_hex, logo_url, banner_url
 		FROM teams WHERE season_id = ? ORDER BY group_name, name
 	`, s.seasonID)
 	if err != nil {
@@ -120,7 +120,7 @@ func (s *Store) ListTeams(ctx context.Context) ([]model.TeamSummary, error) {
 	var out []model.TeamSummary
 	for rows.Next() {
 		var t model.TeamSummary
-		if err := rows.Scan(&t.ID, &t.Name, &t.NameBn, &t.ShortName, &t.GroupName, &t.PrimaryHex, &t.LogoURL); err != nil {
+		if err := rows.Scan(&t.ID, &t.Name, &t.NameBn, &t.ShortName, &t.GroupName, &t.PrimaryHex, &t.LogoURL, &t.BannerURL); err != nil {
 			return nil, err
 		}
 		out = append(out, t)
@@ -131,9 +131,9 @@ func (s *Store) ListTeams(ctx context.Context) ([]model.TeamSummary, error) {
 func (s *Store) GetTeamWithPlayers(ctx context.Context, teamID string) (model.TeamSummary, []model.PlayerInfo, error) {
 	var t model.TeamSummary
 	err := s.pools.Reader.QueryRowContext(ctx, `
-		SELECT id, name, name_bn, short_name, group_name, primary_hex, logo_url
+		SELECT id, name, name_bn, short_name, group_name, primary_hex, logo_url, banner_url
 		FROM teams WHERE id = ? AND season_id = ?
-	`, teamID, s.seasonID).Scan(&t.ID, &t.Name, &t.NameBn, &t.ShortName, &t.GroupName, &t.PrimaryHex, &t.LogoURL)
+	`, teamID, s.seasonID).Scan(&t.ID, &t.Name, &t.NameBn, &t.ShortName, &t.GroupName, &t.PrimaryHex, &t.LogoURL, &t.BannerURL)
 	if errors.Is(err, sql.ErrNoRows) {
 		return t, nil, ErrNotFound
 	}
@@ -542,6 +542,472 @@ func (s *Store) GetMatchCommentary(ctx context.Context, matchID string, innings 
 		}
 	}
 	return out, nil
+}
+
+// --- Admin Team & Player CRUD ---
+
+type TeamInput struct {
+	Name       string `json:"name"`
+	NameBn     string `json:"nameBn"`
+	ShortName  string `json:"shortName"`
+	GroupName  string `json:"groupName"`
+	PrimaryHex string `json:"primaryHex"`
+	LogoURL    string `json:"logoUrl"`
+	BannerURL  string `json:"bannerUrl"`
+}
+
+type UpdateTeamInput struct {
+	Name       *string `json:"name"`
+	NameBn     *string `json:"nameBn"`
+	ShortName  *string `json:"shortName"`
+	GroupName  *string `json:"groupName"`
+	PrimaryHex *string `json:"primaryHex"`
+	LogoURL    *string `json:"logoUrl"`
+	BannerURL  *string `json:"bannerUrl"`
+}
+
+type PlayerInput struct {
+	TeamID       string `json:"teamId"`
+	Name         string `json:"name"`
+	NameBn       string `json:"nameBn"`
+	Role         string `json:"role"`
+	Category     string `json:"category"`
+	Address      string `json:"address"`
+	BattingHand  string `json:"battingHand"`
+	BowlingStyle string `json:"bowlingStyle"`
+	PhotoSmURL   string `json:"photoSmUrl"`
+	PhotoMdURL   string `json:"photoMdUrl"`
+	IsCaptain    bool   `json:"isCaptain"`
+	IsWK         bool   `json:"isWk"`
+}
+
+type UpdatePlayerInput struct {
+	TeamID       *string `json:"teamId"`
+	Name         *string `json:"name"`
+	NameBn       *string `json:"nameBn"`
+	Role         *string `json:"role"`
+	Category     *string `json:"category"`
+	Address      *string `json:"address"`
+	BattingHand  *string `json:"battingHand"`
+	BowlingStyle *string `json:"bowlingStyle"`
+	PhotoSmURL   *string `json:"photoSmUrl"`
+	PhotoMdURL   *string `json:"photoMdUrl"`
+	IsCaptain    *bool   `json:"isCaptain"`
+	IsWK         *bool   `json:"isWk"`
+}
+
+func normalizeGroup(raw string) string {
+	g := strings.ToUpper(strings.TrimSpace(raw))
+	if g == "B" || g == "ALL" {
+		return g
+	}
+	return "A"
+}
+
+func normalizeHex(raw string) string {
+	h := strings.TrimSpace(raw)
+	if len(h) == 7 && strings.HasPrefix(h, "#") {
+		return h
+	}
+	return "#009270"
+}
+
+func normalizeRole(raw string) string {
+	switch strings.ToUpper(strings.TrimSpace(raw)) {
+	case "BATTER", "BOWLER", "ALL_ROUNDER", "WK_BATTER":
+		return strings.ToUpper(strings.TrimSpace(raw))
+	default:
+		return "ALL_ROUNDER"
+	}
+}
+
+func normalizeHand(raw string) string {
+	if strings.EqualFold(strings.TrimSpace(raw), "LHB") {
+		return "LHB"
+	}
+	return "RHB"
+}
+
+func (s *Store) CreateTeam(ctx context.Context, in TeamInput) (model.TeamSummary, error) {
+	name := strings.TrimSpace(in.Name)
+	short := strings.ToUpper(strings.TrimSpace(in.ShortName))
+	if name == "" {
+		return model.TeamSummary{}, fmt.Errorf("team name is required")
+	}
+	if short == "" {
+		if len(name) >= 3 {
+			short = strings.ToUpper(name[:3])
+		} else {
+			short = strings.ToUpper(name)
+		}
+	}
+	if len(short) > 6 {
+		return model.TeamSummary{}, fmt.Errorf("short name must be 6 characters or fewer")
+	}
+	if err := validateMediaURL(in.LogoURL); err != nil {
+		return model.TeamSummary{}, err
+	}
+	if err := validateMediaURL(in.BannerURL); err != nil {
+		return model.TeamSummary{}, err
+	}
+
+	t := model.TeamSummary{
+		ID:         newID("team"),
+		Name:       name,
+		NameBn:     strings.TrimSpace(in.NameBn),
+		ShortName:  short,
+		GroupName:  normalizeGroup(in.GroupName),
+		PrimaryHex: normalizeHex(in.PrimaryHex),
+		LogoURL:    strings.TrimSpace(in.LogoURL),
+		BannerURL:  strings.TrimSpace(in.BannerURL),
+	}
+	now := time.Now().Unix()
+
+	tx, err := s.pools.BeginImmediate(ctx)
+	if err != nil {
+		return model.TeamSummary{}, err
+	}
+	defer tx.Rollback()
+
+	if _, err := tx.ExecContext(ctx, `
+		INSERT INTO teams (id, season_id, name, name_bn, short_name, group_name, primary_hex, logo_url, banner_url, created_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+	`, t.ID, s.seasonID, t.Name, t.NameBn, t.ShortName, t.GroupName, t.PrimaryHex, t.LogoURL, t.BannerURL, now); err != nil {
+		return model.TeamSummary{}, err
+	}
+	if _, err := tx.ExecContext(ctx, `
+		INSERT INTO season_standings (season_id, team_id, group_name, updated_at)
+		VALUES (?, ?, ?, ?)
+		ON CONFLICT(season_id, team_id) DO NOTHING
+	`, s.seasonID, t.ID, t.GroupName, now); err != nil {
+		return model.TeamSummary{}, err
+	}
+	if err := tx.Commit(); err != nil {
+		return model.TeamSummary{}, err
+	}
+	return t, nil
+}
+
+func (s *Store) UpdateTeam(ctx context.Context, id string, in UpdateTeamInput) (model.TeamSummary, error) {
+	var t model.TeamSummary
+	err := s.pools.Reader.QueryRowContext(ctx, `
+		SELECT id, name, name_bn, short_name, group_name, primary_hex, logo_url, banner_url
+		FROM teams WHERE id = ? AND season_id = ?
+	`, id, s.seasonID).Scan(&t.ID, &t.Name, &t.NameBn, &t.ShortName, &t.GroupName, &t.PrimaryHex, &t.LogoURL, &t.BannerURL)
+	if errors.Is(err, sql.ErrNoRows) {
+		return t, ErrNotFound
+	}
+	if err != nil {
+		return t, err
+	}
+
+	if in.Name != nil {
+		name := strings.TrimSpace(*in.Name)
+		if name == "" {
+			return t, fmt.Errorf("team name cannot be empty")
+		}
+		t.Name = name
+	}
+	if in.NameBn != nil {
+		t.NameBn = strings.TrimSpace(*in.NameBn)
+	}
+	if in.ShortName != nil {
+		short := strings.ToUpper(strings.TrimSpace(*in.ShortName))
+		if short == "" || len(short) > 6 {
+			return t, fmt.Errorf("short name must be 1 to 6 characters")
+		}
+		t.ShortName = short
+	}
+	if in.GroupName != nil {
+		t.GroupName = normalizeGroup(*in.GroupName)
+	}
+	if in.PrimaryHex != nil {
+		t.PrimaryHex = normalizeHex(*in.PrimaryHex)
+	}
+	if in.LogoURL != nil {
+		if err := validateMediaURL(*in.LogoURL); err != nil {
+			return t, err
+		}
+		t.LogoURL = strings.TrimSpace(*in.LogoURL)
+	}
+	if in.BannerURL != nil {
+		if err := validateMediaURL(*in.BannerURL); err != nil {
+			return t, err
+		}
+		t.BannerURL = strings.TrimSpace(*in.BannerURL)
+	}
+
+	tx, err := s.pools.BeginImmediate(ctx)
+	if err != nil {
+		return t, err
+	}
+	defer tx.Rollback()
+
+	if _, err := tx.ExecContext(ctx, `
+		UPDATE teams SET name=?, name_bn=?, short_name=?, group_name=?, primary_hex=?, logo_url=?, banner_url=?
+		WHERE id=? AND season_id=?
+	`, t.Name, t.NameBn, t.ShortName, t.GroupName, t.PrimaryHex, t.LogoURL, t.BannerURL, t.ID, s.seasonID); err != nil {
+		return t, err
+	}
+	_, _ = tx.ExecContext(ctx, `
+		UPDATE season_standings SET group_name=?, updated_at=? WHERE season_id=? AND team_id=?
+	`, t.GroupName, time.Now().Unix(), s.seasonID, t.ID)
+
+	if err := tx.Commit(); err != nil {
+		return t, err
+	}
+	return t, nil
+}
+
+func (s *Store) DeleteTeam(ctx context.Context, id string) error {
+	var matchCount, playerCount int
+	_ = s.pools.Reader.QueryRowContext(ctx, `
+		SELECT COUNT(*) FROM matches WHERE team_a_id = ? OR team_b_id = ? OR toss_winner_id = ? OR winner_team_id = ?
+	`, id, id, id, id).Scan(&matchCount)
+	if matchCount > 0 {
+		return fmt.Errorf("cannot delete team with existing matches")
+	}
+	_ = s.pools.Reader.QueryRowContext(ctx, `
+		SELECT COUNT(*) FROM players WHERE team_id = ?
+	`, id).Scan(&playerCount)
+	if playerCount > 0 {
+		return fmt.Errorf("move or delete all %d players from this team first", playerCount)
+	}
+
+	tx, err := s.pools.BeginImmediate(ctx)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	_, _ = tx.ExecContext(ctx, `DELETE FROM season_standings WHERE season_id = ? AND team_id = ?`, s.seasonID, id)
+	res, err := tx.ExecContext(ctx, `DELETE FROM teams WHERE id = ? AND season_id = ?`, id, s.seasonID)
+	if err != nil {
+		return err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return ErrNotFound
+	}
+	return tx.Commit()
+}
+
+func (s *Store) CreatePlayer(ctx context.Context, in PlayerInput) (model.PlayerInfo, error) {
+	name := strings.TrimSpace(in.Name)
+	teamID := strings.TrimSpace(in.TeamID)
+	if name == "" {
+		return model.PlayerInfo{}, fmt.Errorf("player name is required")
+	}
+	var teamExists int
+	if err := s.pools.Reader.QueryRowContext(ctx, `SELECT 1 FROM teams WHERE id = ? AND season_id = ?`, teamID, s.seasonID).Scan(&teamExists); err != nil {
+		return model.PlayerInfo{}, fmt.Errorf("selected team not found")
+	}
+	if err := validateMediaURL(in.PhotoSmURL); err != nil {
+		return model.PlayerInfo{}, err
+	}
+	if err := validateMediaURL(in.PhotoMdURL); err != nil {
+		return model.PlayerInfo{}, err
+	}
+
+	sm := strings.TrimSpace(in.PhotoSmURL)
+	md := strings.TrimSpace(in.PhotoMdURL)
+	if sm == "" && md != "" {
+		sm = md
+	}
+	if md == "" && sm != "" {
+		md = sm
+	}
+
+	p := model.PlayerInfo{
+		ID:           newID("p"),
+		TeamID:       teamID,
+		Name:         name,
+		NameBn:       strings.TrimSpace(in.NameBn),
+		Role:         normalizeRole(in.Role),
+		Category:     strings.TrimSpace(in.Category),
+		Address:      strings.TrimSpace(in.Address),
+		BattingHand:  normalizeHand(in.BattingHand),
+		BowlingStyle: strings.TrimSpace(in.BowlingStyle),
+		PhotoSmURL:   sm,
+		PhotoMdURL:   md,
+		IsCaptain:    in.IsCaptain,
+		IsWK:         in.IsWK,
+	}
+	capInt, wkInt := 0, 0
+	if p.IsCaptain {
+		capInt = 1
+	}
+	if p.IsWK {
+		wkInt = 1
+	}
+	now := time.Now().Unix()
+
+	tx, err := s.pools.BeginImmediate(ctx)
+	if err != nil {
+		return model.PlayerInfo{}, err
+	}
+	defer tx.Rollback()
+
+	if _, err := tx.ExecContext(ctx, `
+		INSERT INTO players (
+			id, team_id, season_id, name, name_bn, role, category, address,
+			batting_hand, bowling_style, photo_sm_url, photo_md_url, is_captain, is_wk, created_at
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+	`, p.ID, p.TeamID, s.seasonID, p.Name, p.NameBn, p.Role, p.Category, p.Address,
+		p.BattingHand, p.BowlingStyle, p.PhotoSmURL, p.PhotoMdURL, capInt, wkInt, now); err != nil {
+		return model.PlayerInfo{}, err
+	}
+	if _, err := tx.ExecContext(ctx, `
+		INSERT INTO season_player_stats (season_id, player_id, team_id, updated_at)
+		VALUES (?, ?, ?, ?)
+		ON CONFLICT(season_id, player_id) DO NOTHING
+	`, s.seasonID, p.ID, p.TeamID, now); err != nil {
+		return model.PlayerInfo{}, err
+	}
+	if err := tx.Commit(); err != nil {
+		return model.PlayerInfo{}, err
+	}
+	return p, nil
+}
+
+func (s *Store) UpdatePlayer(ctx context.Context, id string, in UpdatePlayerInput) (model.PlayerInfo, error) {
+	var p model.PlayerInfo
+	var capInt, wkInt int
+	err := s.pools.Reader.QueryRowContext(ctx, `
+		SELECT id, team_id, name, name_bn, role, category, address, batting_hand, bowling_style, photo_sm_url, photo_md_url, is_captain, is_wk
+		FROM players WHERE id = ? AND season_id = ?
+	`, id, s.seasonID).Scan(&p.ID, &p.TeamID, &p.Name, &p.NameBn, &p.Role, &p.Category, &p.Address, &p.BattingHand, &p.BowlingStyle, &p.PhotoSmURL, &p.PhotoMdURL, &capInt, &wkInt)
+	if errors.Is(err, sql.ErrNoRows) {
+		return p, ErrNotFound
+	}
+	if err != nil {
+		return p, err
+	}
+	p.IsCaptain = capInt == 1
+	p.IsWK = wkInt == 1
+
+	if in.TeamID != nil {
+		tid := strings.TrimSpace(*in.TeamID)
+		var teamExists int
+		if err := s.pools.Reader.QueryRowContext(ctx, `SELECT 1 FROM teams WHERE id = ? AND season_id = ?`, tid, s.seasonID).Scan(&teamExists); err != nil {
+			return p, fmt.Errorf("target team not found")
+		}
+		p.TeamID = tid
+	}
+	if in.Name != nil {
+		name := strings.TrimSpace(*in.Name)
+		if name == "" {
+			return p, fmt.Errorf("player name cannot be empty")
+		}
+		p.Name = name
+	}
+	if in.NameBn != nil {
+		p.NameBn = strings.TrimSpace(*in.NameBn)
+	}
+	if in.Role != nil {
+		p.Role = normalizeRole(*in.Role)
+	}
+	if in.Category != nil {
+		p.Category = strings.TrimSpace(*in.Category)
+	}
+	if in.Address != nil {
+		p.Address = strings.TrimSpace(*in.Address)
+	}
+	if in.BattingHand != nil {
+		p.BattingHand = normalizeHand(*in.BattingHand)
+	}
+	if in.BowlingStyle != nil {
+		p.BowlingStyle = strings.TrimSpace(*in.BowlingStyle)
+	}
+	if in.PhotoSmURL != nil {
+		if err := validateMediaURL(*in.PhotoSmURL); err != nil {
+			return p, err
+		}
+		p.PhotoSmURL = strings.TrimSpace(*in.PhotoSmURL)
+	}
+	if in.PhotoMdURL != nil {
+		if err := validateMediaURL(*in.PhotoMdURL); err != nil {
+			return p, err
+		}
+		p.PhotoMdURL = strings.TrimSpace(*in.PhotoMdURL)
+	}
+	if p.PhotoSmURL == "" && p.PhotoMdURL != "" {
+		p.PhotoSmURL = p.PhotoMdURL
+	}
+	if p.PhotoMdURL == "" && p.PhotoSmURL != "" {
+		p.PhotoMdURL = p.PhotoSmURL
+	}
+	if in.IsCaptain != nil {
+		p.IsCaptain = *in.IsCaptain
+	}
+	if in.IsWK != nil {
+		p.IsWK = *in.IsWK
+	}
+	capInt, wkInt = 0, 0
+	if p.IsCaptain {
+		capInt = 1
+	}
+	if p.IsWK {
+		wkInt = 1
+	}
+
+	tx, err := s.pools.BeginImmediate(ctx)
+	if err != nil {
+		return p, err
+	}
+	defer tx.Rollback()
+
+	if _, err := tx.ExecContext(ctx, `
+		UPDATE players
+		SET team_id=?, name=?, name_bn=?, role=?, category=?, address=?,
+		    batting_hand=?, bowling_style=?, photo_sm_url=?, photo_md_url=?, is_captain=?, is_wk=?
+		WHERE id=? AND season_id=?
+	`, p.TeamID, p.Name, p.NameBn, p.Role, p.Category, p.Address,
+		p.BattingHand, p.BowlingStyle, p.PhotoSmURL, p.PhotoMdURL, capInt, wkInt, p.ID, s.seasonID); err != nil {
+		return p, err
+	}
+	_, _ = tx.ExecContext(ctx, `
+		UPDATE season_player_stats SET team_id=?, updated_at=? WHERE season_id=? AND player_id=?
+	`, p.TeamID, time.Now().Unix(), s.seasonID, p.ID)
+
+	if err := tx.Commit(); err != nil {
+		return p, err
+	}
+	return p, nil
+}
+
+func (s *Store) DeletePlayer(ctx context.Context, id string) error {
+	var used int
+	_ = s.pools.Reader.QueryRowContext(ctx, `
+		SELECT COUNT(*) FROM match_events
+		WHERE striker_id = ? OR non_striker_id = ? OR bowler_id = ?
+		   OR dismissed_player_id = ? OR fielder_id = ? OR next_batter_id = ?
+	`, id, id, id, id, id, id).Scan(&used)
+	if used > 0 {
+		return fmt.Errorf("cannot delete player who appears in match events")
+	}
+	var potmUsed int
+	likePattern := "%" + id + "%"
+	_ = s.pools.Reader.QueryRowContext(ctx, `
+		SELECT COUNT(*) FROM matches
+		WHERE potm_player_id = ? OR team_a_xi_json LIKE ? OR team_b_xi_json LIKE ?
+	`, id, likePattern, likePattern).Scan(&potmUsed)
+	if potmUsed > 0 {
+		return fmt.Errorf("cannot delete player assigned to a match Playing XI or POTM")
+	}
+
+	tx, err := s.pools.BeginImmediate(ctx)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	_, _ = tx.ExecContext(ctx, `DELETE FROM season_player_stats WHERE season_id = ? AND player_id = ?`, s.seasonID, id)
+	res, err := tx.ExecContext(ctx, `DELETE FROM players WHERE id = ? AND season_id = ?`, id, s.seasonID)
+	if err != nil {
+		return err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return ErrNotFound
+	}
+	return tx.Commit()
 }
 
 // --- Admin Mutations ---
@@ -1366,14 +1832,14 @@ func (s *Store) teamsMap(ctx context.Context) map[string]model.TeamSummary {
 
 func (s *Store) teamsMapQ(ctx context.Context, q queryRunner) map[string]model.TeamSummary {
 	out := map[string]model.TeamSummary{}
-	rows, err := q.QueryContext(ctx, `SELECT id, name, name_bn, short_name, group_name, primary_hex, logo_url FROM teams WHERE season_id = ?`, s.seasonID)
+	rows, err := q.QueryContext(ctx, `SELECT id, name, name_bn, short_name, group_name, primary_hex, logo_url, banner_url FROM teams WHERE season_id = ?`, s.seasonID)
 	if err != nil {
 		return out
 	}
 	defer rows.Close()
 	for rows.Next() {
 		var t model.TeamSummary
-		if err := rows.Scan(&t.ID, &t.Name, &t.NameBn, &t.ShortName, &t.GroupName, &t.PrimaryHex, &t.LogoURL); err == nil {
+		if err := rows.Scan(&t.ID, &t.Name, &t.NameBn, &t.ShortName, &t.GroupName, &t.PrimaryHex, &t.LogoURL, &t.BannerURL); err == nil {
 			out[t.ID] = t
 		}
 	}

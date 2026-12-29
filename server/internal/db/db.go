@@ -77,6 +77,7 @@ func Open(dbPath string) (*Pools, error) {
 	// Safe incremental column migrations for existing DBs
 	_, _ = writer.Exec(`ALTER TABLE sponsors ADD COLUMN media_type TEXT NOT NULL DEFAULT 'IMAGE';`)
 	_, _ = writer.Exec(`ALTER TABLE sponsors ADD COLUMN poster_url TEXT NOT NULL DEFAULT '';`)
+	_, _ = writer.Exec(`ALTER TABLE teams ADD COLUMN banner_url TEXT NOT NULL DEFAULT '';`)
 
 	readerDSN := fmt.Sprintf("file:%s?mode=ro", filepath.ToSlash(absPath))
 	reader, err := sql.Open("sqlite", readerDSN)

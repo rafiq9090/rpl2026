@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
-import { apiFetch } from '../lib/api';
+import { apiFetch, mediaUrl } from '../lib/api';
 import type { PlayerInfo, TeamSummary } from '../types/rpl';
 import { Avatar } from '../components/Avatar';
 import { Navbar } from '../components/Navbar';
@@ -48,33 +48,48 @@ export function TeamsPage() {
         </div>
 
         {selected && (
-          <section className="rounded-xl border border-slate-200 bg-white p-4 shadow-xs">
-            <div className="mb-4 flex items-center gap-3 border-b border-slate-100 pb-3">
-              <Avatar src={selected.team.logoUrl} name={selected.team.name} size={48} />
-              <div>
-                <h2 className="text-lg font-extrabold text-slate-900">{selected.team.name}</h2>
-                <div className="text-xs text-slate-500">
-                  Group {selected.team.groupName} • {selected.players.length} Players
+          <section className="overflow-hidden rounded-xl border border-slate-200 bg-white shadow-xs">
+            {selected.team.bannerUrl && (
+              <div className="h-36 w-full overflow-hidden bg-slate-900 sm:h-48">
+                <img
+                  src={mediaUrl(selected.team.bannerUrl)}
+                  alt={`${selected.team.name} banner`}
+                  className="h-full w-full object-cover"
+                />
+              </div>
+            )}
+            <div className="p-4">
+              <div className="mb-4 flex items-center gap-3 border-b border-slate-100 pb-3">
+                <Avatar src={selected.team.logoUrl} name={selected.team.name} size={48} />
+                <div>
+                  <h2 className="text-lg font-extrabold text-slate-900">{selected.team.name}</h2>
+                  <div className="text-xs text-slate-500">
+                    Group {selected.team.groupName} • {selected.players.length} Players
+                  </div>
                 </div>
               </div>
-            </div>
 
-            <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
-              {selected.players.map((p) => (
-                <Link
-                  key={p.id}
-                  to={`/players/${p.id}`}
-                  className="flex items-center gap-3 rounded-lg border border-slate-100 bg-slate-50 p-2.5 transition hover:border-[#009270] hover:bg-white"
-                >
-                  <Avatar src={p.photoSmUrl} name={p.name} size={44} />
-                  <div className="min-w-0">
-                    <div className="truncate text-sm font-bold text-slate-900">{p.name}</div>
-                    <div className="text-xs text-slate-600">
-                      {p.role.replace('_', ' ')} • {p.category}
+              <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+                {selected.players.map((p) => (
+                  <Link
+                    key={p.id}
+                    to={`/players/${p.id}`}
+                    className="flex items-center gap-3 rounded-lg border border-slate-100 bg-slate-50 p-2.5 transition hover:border-[#009270] hover:bg-white"
+                  >
+                    <Avatar src={p.photoSmUrl} name={p.name} size={44} />
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-1.5 truncate text-sm font-bold text-slate-900">
+                        <span className="truncate">{p.name}</span>
+                        {p.isCaptain && <span className="rounded bg-amber-400 px-1 py-0.5 text-[9px] font-black text-slate-950">C</span>}
+                        {p.isWk && <span className="rounded bg-blue-600 px-1 py-0.5 text-[9px] font-black text-white">WK</span>}
+                      </div>
+                      <div className="text-xs text-slate-600">
+                        {p.role.replace('_', ' ')}{p.category ? ` • ${p.category}` : ''}
+                      </div>
                     </div>
-                  </div>
-                </Link>
-              ))}
+                  </Link>
+                ))}
+              </div>
             </div>
           </section>
         )}
