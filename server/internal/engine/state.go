@@ -280,11 +280,11 @@ func ComputeMatchState(cfg model.MatchConfig, events []model.MatchEvent) (model.
 				return snap, invalidf("bowler_change requires bowlerId")
 			}
 			if inn.curOverBalls == 0 && inn.lastCompletedOverBowlerID != "" && ev.BowlerID == inn.lastCompletedOverBowlerID {
-				return snap, invalidf("bowler %s cannot bowl consecutive overs", ev.BowlerID)
+				return snap, invalidf("%s cannot bowl consecutive overs — please select a new bowler", playerName(cfg, ev.BowlerID))
 			}
 			bw := getBowler(inn, ev.BowlerID)
 			if !inn.isSuperOver && cfg.MaxOversPerBowler > 0 && bw.balls >= cfg.MaxOversPerBowler*6 {
-				return snap, invalidf("bowler %s has reached max overs limit (%d)", ev.BowlerID, cfg.MaxOversPerBowler)
+				return snap, invalidf("%s has reached the max overs limit (%d)", playerName(cfg, ev.BowlerID), cfg.MaxOversPerBowler)
 			}
 			inn.bowlerID = ev.BowlerID
 			inn.curOverBowlerID = ev.BowlerID
@@ -423,12 +423,12 @@ func ComputeMatchState(cfg model.MatchConfig, events []model.MatchEvent) (model.
 				return snap, invalidf("runs cannot be negative")
 			}
 			if inn.curOverBalls == 0 && inn.lastCompletedOverBowlerID != "" && bowlerID == inn.lastCompletedOverBowlerID {
-				return snap, invalidf("bowler %s cannot bowl consecutive overs", bowlerID)
+				return snap, invalidf("%s cannot bowl consecutive overs — please select a new bowler", playerName(cfg, bowlerID))
 			}
 
 			bw := getBowler(inn, bowlerID)
 			if inn.curOverBalls == 0 && !inn.isSuperOver && cfg.MaxOversPerBowler > 0 && bw.balls >= cfg.MaxOversPerBowler*6 {
-				return snap, invalidf("bowler %s has reached max overs limit (%d)", bowlerID, cfg.MaxOversPerBowler)
+				return snap, invalidf("%s has reached the max overs limit (%d)", playerName(cfg, bowlerID), cfg.MaxOversPerBowler)
 			}
 
 			inn.strikerID = strikerID

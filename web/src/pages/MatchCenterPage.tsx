@@ -6,6 +6,7 @@ import type { MatchLiveSnapshot, PlayerInfo, Sponsor } from '../types/rpl';
 import { Avatar } from '../components/Avatar';
 import { BallChipPill } from '../components/BallChipPill';
 import { Navbar } from '../components/Navbar';
+import { RecentBallsStrip } from '../components/RecentBallsStrip';
 import { SponsorBanner } from '../components/SponsorBanner';
 
 type Tab = 'live' | 'scorecard' | 'commentary' | 'overs' | 'squads';
@@ -137,11 +138,7 @@ export function MatchCenterPage() {
                   : `Overs limit: ${snapshot.oversLimit}`)}
             </div>
             {snapshot.recentBalls && snapshot.recentBalls.length > 0 && (
-              <div className="flex items-center gap-1.5 overflow-x-auto">
-                {snapshot.recentBalls.slice(-8).map((c) => (
-                  <BallChipPill key={c.seq} chip={c} />
-                ))}
-              </div>
+              <RecentBallsStrip balls={snapshot.recentBalls} limit={12} showOverLabels />
             )}
           </div>
           {snapshot.potmPlayerId && (() => {

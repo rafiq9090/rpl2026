@@ -5,7 +5,7 @@ import { enqueueBallEvent, listQueuedEvents, removeQueuedEvents } from '../lib/o
 import { useMatchStream } from '../lib/sse';
 import type { AuthUser, MatchLiveSnapshot, PlayerInfo } from '../types/rpl';
 import { Avatar } from '../components/Avatar';
-import { BallChipPill } from '../components/BallChipPill';
+import { RecentBallsStrip } from '../components/RecentBallsStrip';
 
 const FREE_HIT_ILLEGAL = new Set(['caught', 'bowled', 'lbw', 'stumped', 'hit_wicket']);
 
@@ -223,24 +223,31 @@ export default function ScorerPage() {
 
   const inningsLabel = (n: number) => (n === 1 ? '1st Innings' : n === 2 ? '2nd Innings' : `Super Over ${n >= 3 ? Math.ceil((n - 2) / 2) : ''}`.trim());
   const controlsLocked = activeSnap.needsOpeners || isInningsBreak || isMatchCompleted;
+  const needsNewBowler = activeSnap.needsBowler && !controlsLocked;
+  const ballControlsLocked = controlsLocked || needsNewBowler;
+  const bowlerBallsMap: Record<string, { balls: number; overs: string; wickets: number; runs: number }> = {};
+  for (const bw of curInnCard?.bowlers || []) {
+    bowlerBallsMap[bw.playerId] = { balls: bw.balls, overs: bw.overs, wickets: bw.wickets, runs: bw.runs };
+  }
+  const maxBowlerBalls = activeSnap.currentInnings >= 3 ? 6 : activeSnap.maxOversPerBowler * 6;
 
   const striker = activeSnap.batters.find((b) => b.onStrike) || activeSnap.batters[0];
   const nonStriker = activeSnap.batters.find((b) => !b.onStrike) || activeSnap.batters[1];
 
   return (
-    <div className="min-h-screen bg-slate-100 pb-10">
+    <div className="min-h-screen bg-slate-100 pb-[max(2.5rem,env(safe-area-inset-bottom))]">
       {/* Top Status Bar */}
-      <header className="sticky top-0 z-30 bg-[#009270] px-3 py-2.5 text-white shadow">
-        <div className="mx-auto flex max-w-xl items-center justify-between">
-          <div>
-            <div className="text-xs font-bold text-emerald-100">
+      <header className="sticky top-0 z-30 bg-[#009270] px-3 pb-2.5 pt-[max(0.625rem,env(safe-area-inset-top))] text-white shadow">
+        <div className="mx-auto flex max-w-xl items-center justify-between gap-2">
+          <div className="min-w-0">
+            <div className="truncate text-xs font-bold text-emerald-100">
               {activeSnap.battingTeam.shortName} vs {activeSnap.bowlingTeam.shortName} • Inn {activeSnap.currentInnings}
             </div>
             <div className="flex items-baseline gap-2">
               <span className="text-2xl font-black tabular-nums">
                 {activeSnap.score.runs}/{activeSnap.score.wickets}
               </span>
-              <span className="text-sm font-bold tabular-nums">({activeSnap.score.overs} ov)</span>
+              <span className="text-sm font-bold tabular-nums">({activeSnap.score.overs || '0.0'} ov)</span>
               {activeSnap.isFreeHit && (
                 <span className="animate-pulse rounded bg-amber-400 px-1.5 py-0.5 text-[10px] font-black text-slate-950">
                   FREE HIT
@@ -418,6 +425,26 @@ export default function ScorerPage() {
           )
         )}
 
+        {/* Over Complete Banner */}
+        {needsNewBowler && (
+          <button
+            onClick={() => setBowlerModal(true)}
+            className="flex w-full items-center justify-between rounded-xl border-2 border-amber-400 bg-amber-50 px-4 py-3 text-left shadow-sm transition hover:bg-amber-100"
+          >
+            <div>
+              <div className="text-xs font-extrabold uppercase tracking-wide text-amber-800">
+                Over Complete ({activeSnap.score.overs} ov)
+              </div>
+              <div className="text-sm font-bold text-slate-900">
+                Tap to select next bowler{activeSnap.bowler ? ` (not ${activeSnap.bowler.name})` : ''}
+              </div>
+            </div>
+            <span className="rounded-lg bg-amber-500 px-3 py-1.5 text-xs font-black text-white">
+              Pick →
+            </span>
+          </button>
+        )}
+
         {/* Current Crease Card */}
         {!activeSnap.needsOpeners && !isInningsBreak && (
           <div className="rounded-xl border border-slate-200 bg-white p-3 shadow-xs">
@@ -447,10 +474,8 @@ export default function ScorerPage() {
               </div>
             )}
             {activeSnap.recentBalls && activeSnap.recentBalls.length > 0 && (
-              <div className="mt-2 flex items-center gap-1.5 overflow-x-auto border-t border-slate-100 pt-2">
-                {activeSnap.recentBalls.slice(-6).map((c) => (
-                  <BallChipPill key={c.seq} chip={c} />
-                ))}
+              <div className="mt-2 border-t border-slate-100 pt-2">
+                <RecentBallsStrip balls={activeSnap.recentBalls} limit={12} showOverLabels />
               </div>
             )}
           </div>
@@ -461,7 +486,7 @@ export default function ScorerPage() {
           {[0, 1, 2, 3, 4, 6].map((runs) => (
             <button
               key={runs}
-              disabled={controlsLocked}
+              disabled={ballControlsLocked}
               onClick={() => sendEvent({ kind: 'ball', runsOffBat: runs, penaltyType: 'none', byeType: 'none' })}
               className={`min-h-[60px] rounded-xl text-2xl font-black tabular-nums shadow-xs active:scale-95 disabled:opacity-40 ${
                 runs === 4
@@ -483,7 +508,7 @@ export default function ScorerPage() {
           {(['wd', 'nb', 'bye', 'lb'] as const).map((ex) => (
             <button
               key={ex}
-              disabled={controlsLocked}
+              disabled={ballControlsLocked}
               onClick={() => setExtraModal(ex)}
               className="min-h-[52px] rounded-xl bg-amber-500 text-xs font-black uppercase text-white shadow-xs active:scale-95 disabled:opacity-40"
             >
@@ -491,7 +516,7 @@ export default function ScorerPage() {
             </button>
           ))}
           <button
-            disabled={controlsLocked}
+            disabled={ballControlsLocked}
             onClick={() => {
               setWDismissed(striker?.playerId || '');
               setWType(activeSnap.isFreeHit ? 'run_out' : 'caught');
@@ -507,8 +532,9 @@ export default function ScorerPage() {
         {/* Utility Row */}
         <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
           <button
+            disabled={activeSnap.lastSeq === 0}
             onClick={handleUndo}
-            className="min-h-[48px] rounded-xl border border-slate-300 bg-white text-xs font-bold text-slate-800"
+            className="min-h-[48px] rounded-xl border border-slate-300 bg-white text-xs font-bold text-slate-800 active:scale-95 disabled:opacity-40"
           >
             ↶ Undo Ball
           </button>
@@ -545,9 +571,12 @@ export default function ScorerPage() {
               setRevTarget(activeSnap.target || 0);
               setMoreModal(true);
             }}
-            className="min-h-[48px] rounded-xl border border-slate-300 bg-slate-900 text-xs font-bold text-white sm:col-span-4"
+            className="col-span-2 flex min-h-[50px] w-full flex-col items-center justify-center rounded-xl bg-slate-900 px-3 py-2 text-center text-white shadow-xs active:scale-[0.99] sm:col-span-4"
           >
-            More Actions (Retired Hurt • +5 Penalty • Rain/DLS • Super Over)
+            <span className="text-xs font-extrabold tracking-wide">More Actions</span>
+            <span className="text-[10px] font-medium text-slate-300">
+              Retired Hurt • +5 Penalty • Rain/DLS • Super Over
+            </span>
           </button>
         </div>
       </main>
@@ -951,12 +980,26 @@ export default function ScorerPage() {
 
       {/* Next Bowler Modal */}
       {bowlerModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
-          <div className="max-h-[85vh] w-full max-w-md space-y-3 overflow-y-auto rounded-2xl bg-white p-4">
-            <h2 className="text-base font-extrabold">Select Bowler</h2>
-            <div className="grid grid-cols-2 gap-2">
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4 backdrop-blur-[2px]"
+          onClick={() => setBowlerModal(false)}
+        >
+          <div
+            className="max-h-[85vh] w-full max-w-md space-y-3 overflow-y-auto rounded-2xl bg-white p-4 shadow-2xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div>
+              <h2 className="text-base font-extrabold text-slate-900">Select Next Bowler</h2>
+              <p className="text-[11px] text-slate-500">
+                Max {activeSnap.currentInnings >= 3 ? 1 : activeSnap.maxOversPerBowler} overs per bowler • No consecutive overs
+              </p>
+            </div>
+            <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
               {availableBowlers.map((id) => {
-                const disabled = id === activeSnap.lastCompletedOverBowlerId;
+                const stat = bowlerBallsMap[id];
+                const isLastBowler = id === activeSnap.lastCompletedOverBowlerId;
+                const quotaFull = maxBowlerBalls > 0 && (stat?.balls || 0) >= maxBowlerBalls;
+                const disabled = isLastBowler || quotaFull;
                 const p = playersMap[id];
                 return (
                   <button
@@ -966,17 +1009,30 @@ export default function ScorerPage() {
                       await sendEvent({ kind: 'bowler_change', bowlerId: id });
                       setBowlerModal(false);
                     }}
-                    className="flex items-center gap-2 rounded-lg border border-slate-200 p-2 text-left text-xs font-bold hover:border-[#009270] disabled:opacity-35"
+                    className="flex items-center justify-between gap-2 rounded-xl border border-slate-200 p-2.5 text-left transition hover:border-[#009270] hover:bg-emerald-50/40 disabled:bg-slate-50 disabled:opacity-45"
                   >
-                    <Avatar src={p?.photoSmUrl} name={p?.name || id} size={28} />
-                    <span className="truncate">{p?.name || id}</span>
+                    <div className="flex min-w-0 items-center gap-2">
+                      <Avatar src={p?.photoSmUrl} name={p?.name || id} size={30} />
+                      <div className="min-w-0">
+                        <div className="truncate text-xs font-bold text-slate-900">{p?.name || id}</div>
+                        <div className="text-[10px] font-medium text-slate-500">
+                          {isLastBowler
+                            ? 'Just bowled'
+                            : quotaFull
+                            ? 'Max overs reached'
+                            : stat
+                            ? `${stat.wickets}-${stat.runs} (${stat.overs} ov)`
+                            : '0.0 ov bowled'}
+                        </div>
+                      </div>
+                    </div>
                   </button>
                 );
               })}
             </div>
             <button
               onClick={() => setBowlerModal(false)}
-              className="w-full rounded-lg border border-slate-300 py-2 text-xs font-bold"
+              className="w-full rounded-lg border border-slate-300 py-2 text-xs font-bold text-slate-700"
             >
               Close
             </button>
