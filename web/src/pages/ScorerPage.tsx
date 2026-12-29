@@ -39,6 +39,9 @@ export default function ScorerPage() {
   const [wNextEnd, setWNextEnd] = useState<'striker' | 'non_striker'>('striker');
 
   const [bowlerModal, setBowlerModal] = useState(false);
+  const [endInningsModal, setEndInningsModal] = useState(false);
+  const [endInningsReason, setEndInningsReason] = useState<'OVERS_COMPLETED' | 'ALL_OUT' | 'DECLARED' | 'ENDED_EARLY'>('OVERS_COMPLETED');
+  const [endingInnings, setEndingInnings] = useState(false);
   const [moreModal, setMoreModal] = useState(false);
   const [retireBatter, setRetireBatter] = useState('');
   const [retireNext, setRetireNext] = useState('');
@@ -198,19 +201,28 @@ export default function ScorerPage() {
   }
   if (!activeSnap) return <div className="p-6 text-sm text-slate-500">Loading Scorer Pad…</div>;
 
-  const batTeamXI =
-    activeSnap.battingTeam.id === activeSnap.teamA.id ? activeSnap.teamAXi : activeSnap.teamBXi;
-  const bowlTeamXI =
-    activeSnap.bowlingTeam.id === activeSnap.teamA.id ? activeSnap.teamAXi : activeSnap.teamBXi;
-
   const curInnCard = activeSnap.innings.find((i) => i.inningsNumber === activeSnap.currentInnings);
-  const outIds = new Set((curInnCard?.batters || []).filter((b) => b.status === 'OUT').map((b) => b.playerId));
-  const activeIds = new Set(activeSnap.batters.map((b) => b.playerId));
-  const availableBatters = (batTeamXI?.length ? batTeamXI : Object.keys(playersMap).filter((id) => playersMap[id].teamId === activeSnap.battingTeam.id))
+  const isInningsBreak = activeSnap.status === 'INNINGS_BREAK' || (Boolean(curInnCard?.isCompleted) && activeSnap.currentInnings % 2 === 1);
+  const isMatchTied = activeSnap.resultType === 'TIE' || activeSnap.resultSummary === 'Match Tied' || activeSnap.resultSummary === 'Super Over Tied';
+  const isMatchCompleted = activeSnap.status === 'COMPLETED';
+  const nextInningsNum = isInningsBreak ? activeSnap.currentInnings + 1 : activeSnap.currentInnings;
+  const nextBattingTeam = isInningsBreak ? activeSnap.bowlingTeam : activeSnap.battingTeam;
+  const nextBowlingTeam = isInningsBreak ? activeSnap.battingTeam : activeSnap.bowlingTeam;
+  const nextBatXI = nextBattingTeam.id === activeSnap.teamA.id ? activeSnap.teamAXi : activeSnap.teamBXi;
+  const nextBowlXI = nextBowlingTeam.id === activeSnap.teamA.id ? activeSnap.teamAXi : activeSnap.teamBXi;
+
+  const outIds = isInningsBreak
+    ? new Set<string>()
+    : new Set((curInnCard?.batters || []).filter((b) => b.status === 'OUT').map((b) => b.playerId));
+  const activeIds = isInningsBreak ? new Set<string>() : new Set(activeSnap.batters.map((b) => b.playerId));
+  const availableBatters = (nextBatXI?.length ? nextBatXI : Object.keys(playersMap).filter((id) => playersMap[id].teamId === nextBattingTeam.id))
     .filter((id) => !outIds.has(id) && !activeIds.has(id));
-  const availableBowlers = bowlTeamXI?.length
-    ? bowlTeamXI
-    : Object.keys(playersMap).filter((id) => playersMap[id].teamId === activeSnap.bowlingTeam.id);
+  const availableBowlers = nextBowlXI?.length
+    ? nextBowlXI
+    : Object.keys(playersMap).filter((id) => playersMap[id].teamId === nextBowlingTeam.id);
+
+  const inningsLabel = (n: number) => (n === 1 ? '1st Innings' : n === 2 ? '2nd Innings' : `Super Over ${n >= 3 ? Math.ceil((n - 2) / 2) : ''}`.trim());
+  const controlsLocked = activeSnap.needsOpeners || isInningsBreak || isMatchCompleted;
 
   const striker = activeSnap.batters.find((b) => b.onStrike) || activeSnap.batters[0];
   const nonStriker = activeSnap.batters.find((b) => !b.onStrike) || activeSnap.batters[1];
@@ -298,18 +310,116 @@ export default function ScorerPage() {
           </div>
         )}
 
-        {/* Needs Openers Banner */}
-        {activeSnap.needsOpeners && (
-          <button
-            onClick={() => setOpenersModal(true)}
-            className="w-full rounded-xl bg-slate-900 py-4 text-sm font-extrabold text-white shadow"
-          >
-            Tap to Select Openers & Bowler
-          </button>
+        {/* Match Completed / Tied / Innings Break / Needs Openers Banner */}
+        {isMatchCompleted ? (
+          <div className="space-y-3 rounded-2xl border border-emerald-200 bg-white p-5 text-center shadow-sm">
+            <div className="inline-flex rounded-full bg-emerald-100 px-3 py-1 text-[11px] font-extrabold uppercase tracking-wider text-emerald-800">
+              Match Completed
+            </div>
+            <div className="text-base font-extrabold text-slate-900">
+              {activeSnap.resultSummary || 'Result Recorded'}
+            </div>
+            <div className="flex flex-wrap justify-center gap-2 pt-1">
+              <Link
+                to={`/match/${activeSnap.matchId}`}
+                className="rounded-lg bg-slate-900 px-4 py-2 text-xs font-bold text-white hover:bg-slate-800"
+              >
+                View Full Scorecard ↗
+              </Link>
+              <Link
+                to="/admin"
+                className="rounded-lg border border-slate-300 bg-white px-4 py-2 text-xs font-bold text-slate-700 hover:bg-slate-50"
+              >
+                Set POTM in Admin
+              </Link>
+            </div>
+          </div>
+        ) : isMatchTied && curInnCard?.isCompleted ? (
+          <div className="space-y-3 rounded-2xl border border-purple-200 bg-purple-50 p-5 text-center shadow-sm">
+            <div className="inline-flex rounded-full bg-purple-200 px-3 py-1 text-[11px] font-extrabold uppercase tracking-wider text-purple-900">
+              {activeSnap.resultSummary}
+            </div>
+            <p className="text-xs font-medium text-purple-800">
+              Both teams finished level. Start a Super Over or finalize the match as Tied in Admin.
+            </p>
+            <div className="flex flex-wrap justify-center gap-2">
+              <button
+                onClick={async () => {
+                  await sendEvent({ kind: 'super_over_start', isSuperOver: true });
+                  setSelStriker('');
+                  setSelNonStriker('');
+                  setSelBowler('');
+                  setOpenersModal(true);
+                }}
+                className="rounded-lg bg-purple-700 px-4 py-2.5 text-xs font-extrabold text-white hover:bg-purple-800"
+              >
+                Start Super Over →
+              </button>
+              <Link
+                to="/admin"
+                className="rounded-lg border border-purple-300 bg-white px-4 py-2.5 text-xs font-bold text-purple-900"
+              >
+                Finalize as Tied
+              </Link>
+            </div>
+          </div>
+        ) : isInningsBreak ? (
+          <div className="space-y-3 rounded-2xl border-2 border-[#009270] bg-white p-5 shadow-sm">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="rounded-full bg-amber-100 px-3 py-1 text-[11px] font-extrabold uppercase tracking-wider text-amber-800">
+                Innings Break
+              </span>
+              <span className="text-xs font-bold text-slate-500">
+                {inningsLabel(activeSnap.currentInnings)} Complete
+              </span>
+            </div>
+            <div className="flex items-center justify-between rounded-xl bg-slate-50 p-3">
+              <div className="flex items-center gap-2.5">
+                <Avatar src={activeSnap.battingTeam.logoUrl} name={activeSnap.battingTeam.shortName} size={34} />
+                <div>
+                  <div className="text-xs font-bold text-slate-500">{activeSnap.battingTeam.name}</div>
+                  <div className="text-xl font-black tabular-nums text-slate-900">
+                    {activeSnap.score.runs}/{activeSnap.score.wickets}{' '}
+                    <span className="text-xs font-semibold text-slate-500">({activeSnap.score.overs} ov)</span>
+                  </div>
+                </div>
+              </div>
+              <div className="text-right">
+                <div className="text-[10px] font-extrabold uppercase tracking-wider text-slate-400">Target</div>
+                <div className="text-2xl font-black tabular-nums text-[#009270]">{activeSnap.score.runs + 1}</div>
+                <div className="text-[11px] font-semibold text-slate-500">for {nextBattingTeam.shortName}</div>
+              </div>
+            </div>
+            <button
+              onClick={() => {
+                setSelStriker('');
+                setSelNonStriker('');
+                setSelBowler('');
+                setOpenersModal(true);
+              }}
+              className="w-full rounded-xl bg-[#009270] py-3.5 text-sm font-extrabold text-white shadow hover:bg-[#007a5e]"
+            >
+              Start {inningsLabel(nextInningsNum)} — Pick Openers & Bowler →
+            </button>
+          </div>
+        ) : (
+          activeSnap.needsOpeners && (
+            <button
+              onClick={() => {
+                setSelStriker('');
+                setSelNonStriker('');
+                setSelBowler('');
+                setOpenersModal(true);
+              }}
+              className="w-full rounded-xl bg-slate-900 py-4 text-sm font-extrabold text-white shadow hover:bg-slate-800"
+            >
+              Start {inningsLabel(nextInningsNum)} — Select Openers & Bowler
+            </button>
+          )
         )}
 
         {/* Current Crease Card */}
-        {!activeSnap.needsOpeners && (
+        {!activeSnap.needsOpeners && !isInningsBreak && (
           <div className="rounded-xl border border-slate-200 bg-white p-3 shadow-xs">
             <div className="grid grid-cols-2 gap-2 text-xs">
               {activeSnap.batters.map((b) => (
@@ -351,7 +461,7 @@ export default function ScorerPage() {
           {[0, 1, 2, 3, 4, 6].map((runs) => (
             <button
               key={runs}
-              disabled={activeSnap.needsOpeners}
+              disabled={controlsLocked}
               onClick={() => sendEvent({ kind: 'ball', runsOffBat: runs, penaltyType: 'none', byeType: 'none' })}
               className={`min-h-[60px] rounded-xl text-2xl font-black tabular-nums shadow-xs active:scale-95 disabled:opacity-40 ${
                 runs === 4
@@ -373,7 +483,7 @@ export default function ScorerPage() {
           {(['wd', 'nb', 'bye', 'lb'] as const).map((ex) => (
             <button
               key={ex}
-              disabled={activeSnap.needsOpeners}
+              disabled={controlsLocked}
               onClick={() => setExtraModal(ex)}
               className="min-h-[52px] rounded-xl bg-amber-500 text-xs font-black uppercase text-white shadow-xs active:scale-95 disabled:opacity-40"
             >
@@ -381,7 +491,7 @@ export default function ScorerPage() {
             </button>
           ))}
           <button
-            disabled={activeSnap.needsOpeners}
+            disabled={controlsLocked}
             onClick={() => {
               setWDismissed(striker?.playerId || '');
               setWType(activeSnap.isFreeHit ? 'run_out' : 'caught');
@@ -403,26 +513,27 @@ export default function ScorerPage() {
             ↶ Undo Ball
           </button>
           <button
+            disabled={controlsLocked}
             onClick={() => sendEvent({ kind: 'strike_swap' })}
-            className="min-h-[48px] rounded-xl border border-slate-300 bg-white text-xs font-bold text-slate-800"
+            className="min-h-[48px] rounded-xl border border-slate-300 bg-white text-xs font-bold text-slate-800 disabled:opacity-40"
           >
             ⇄ Swap Strike
           </button>
           <button
+            disabled={controlsLocked}
             onClick={() => setBowlerModal(true)}
-            className="min-h-[48px] rounded-xl border border-slate-300 bg-white text-xs font-bold text-slate-800"
+            className="min-h-[48px] rounded-xl border border-slate-300 bg-white text-xs font-bold text-slate-800 disabled:opacity-40"
           >
             Change Bowler
           </button>
           <button
+            disabled={isInningsBreak || isMatchCompleted || activeSnap.needsOpeners}
             onClick={() => {
-              if (activeSnap.currentInnings === 1) {
-                sendEvent({ kind: 'innings_end' });
-                setLocalSnap(null);
-                setOpenersModal(true);
-              }
+              const oversDone = activeSnap.score.balls >= activeSnap.oversLimit * 6;
+              setEndInningsReason(oversDone ? 'OVERS_COMPLETED' : 'ENDED_EARLY');
+              setEndInningsModal(true);
             }}
-            className="min-h-[48px] rounded-xl border border-slate-300 bg-white text-xs font-bold text-slate-800"
+            className="min-h-[48px] rounded-xl border border-red-200 bg-red-50 text-xs font-bold text-red-700 hover:bg-red-100 disabled:opacity-40"
           >
             End Innings
           </button>
@@ -441,79 +552,240 @@ export default function ScorerPage() {
         </div>
       </main>
 
+      {/* End Innings Confirmation Modal */}
+      {endInningsModal && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4 backdrop-blur-[2px]"
+          onClick={() => !endingInnings && setEndInningsModal(false)}
+        >
+          <div
+            className="w-full max-w-md overflow-hidden rounded-2xl bg-white shadow-2xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between border-b border-slate-200 bg-slate-900 px-5 py-3.5 text-white">
+              <div>
+                <div className="text-[10px] font-extrabold uppercase tracking-wider text-amber-300">
+                  Confirm Innings Transition
+                </div>
+                <h2 className="text-base font-extrabold">End {inningsLabel(activeSnap.currentInnings)}?</h2>
+              </div>
+              <button
+                type="button"
+                disabled={endingInnings}
+                onClick={() => setEndInningsModal(false)}
+                className="flex h-8 w-8 items-center justify-center rounded-lg bg-white/10 text-lg font-bold text-white hover:bg-white/20 disabled:opacity-40"
+              >
+                ×
+              </button>
+            </div>
+
+            <div className="space-y-4 p-5">
+              <div className="flex items-center justify-between rounded-xl border border-slate-200 bg-slate-50 p-3.5">
+                <div className="flex items-center gap-2.5">
+                  <Avatar src={activeSnap.battingTeam.logoUrl} name={activeSnap.battingTeam.shortName} size={36} />
+                  <div>
+                    <div className="text-xs font-bold text-slate-500">{activeSnap.battingTeam.name}</div>
+                    <div className="text-2xl font-black tabular-nums text-slate-900">
+                      {activeSnap.score.runs}/{activeSnap.score.wickets}
+                    </div>
+                  </div>
+                </div>
+                <div className="text-right text-xs">
+                  <div className="font-extrabold tabular-nums text-slate-800">{activeSnap.score.overs} ov</div>
+                  <div className="text-slate-500">CRR {activeSnap.crr}</div>
+                </div>
+              </div>
+
+              <div>
+                <label className="text-[11px] font-extrabold uppercase tracking-wider text-slate-500">
+                  Reason for Ending Innings
+                </label>
+                <div className="mt-1.5 grid grid-cols-2 gap-2">
+                  {(
+                    [
+                      { key: 'OVERS_COMPLETED', label: 'Overs Completed' },
+                      { key: 'ALL_OUT', label: 'All Out' },
+                      { key: 'DECLARED', label: 'Declared' },
+                      { key: 'ENDED_EARLY', label: 'Ended Early' },
+                    ] as const
+                  ).map((r) => (
+                    <button
+                      key={r.key}
+                      type="button"
+                      onClick={() => setEndInningsReason(r.key)}
+                      className={`rounded-lg border px-3 py-2 text-xs font-bold transition ${
+                        endInningsReason === r.key
+                          ? 'border-[#009270] bg-emerald-50 text-emerald-900'
+                          : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50'
+                      }`}
+                    >
+                      {r.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div className="rounded-xl border border-emerald-200 bg-emerald-50 px-3.5 py-2.5 text-xs font-semibold text-emerald-900">
+                {activeSnap.currentInnings % 2 === 1 ? (
+                  <>
+                    Target for <strong>{activeSnap.bowlingTeam.name}</strong>:{' '}
+                    <strong className="tabular-nums">{activeSnap.score.runs + 1} runs</strong> in{' '}
+                    {activeSnap.currentInnings >= 3 ? '1 over (Super Over)' : `${activeSnap.oversLimit} overs`}.
+                  </>
+                ) : activeSnap.target && activeSnap.score.runs >= activeSnap.target ? (
+                  <>
+                    Match Result: <strong>{activeSnap.battingTeam.name}</strong> wins the chase!
+                  </>
+                ) : activeSnap.target && activeSnap.score.runs === activeSnap.target - 1 ? (
+                  <>Scores are level — match will be marked <strong>Tied</strong> (Super Over available).</>
+                ) : activeSnap.target ? (
+                  <>
+                    Match Result: <strong>{activeSnap.bowlingTeam.name}</strong> wins by{' '}
+                    <strong className="tabular-nums">{activeSnap.target - 1 - activeSnap.score.runs} runs</strong>.
+                  </>
+                ) : (
+                  <>This will mark the innings complete. You can Undo anytime if tapped by mistake.</>
+                )}
+              </div>
+
+              <div className="flex gap-2">
+                <button
+                  type="button"
+                  disabled={endingInnings}
+                  onClick={() => setEndInningsModal(false)}
+                  className="flex-1 rounded-lg border border-slate-300 py-2.5 text-xs font-bold text-slate-700 hover:bg-slate-50 disabled:opacity-40"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  disabled={endingInnings}
+                  onClick={async () => {
+                    setEndingInnings(true);
+                    const reasonLabel = endInningsReason.replace('_', ' ').toLowerCase();
+                    await sendEvent({
+                      kind: 'innings_end',
+                      innings: activeSnap.currentInnings,
+                      customNote: `Innings ended (${reasonLabel})`,
+                    });
+                    setEndingInnings(false);
+                    setEndInningsModal(false);
+                  }}
+                  className="flex-1 rounded-lg bg-red-600 py-2.5 text-xs font-extrabold text-white hover:bg-red-700 disabled:opacity-40"
+                >
+                  {endingInnings ? 'Ending…' : 'Confirm End Innings'}
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* Openers Modal */}
       {openersModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
-          <div className="max-h-[85vh] w-full max-w-md space-y-3 overflow-y-auto rounded-2xl bg-white p-4">
-            <h2 className="text-base font-extrabold">Select Striker, Non-Striker & Bowler</h2>
-            <div className="space-y-2">
-              <label className="text-xs font-bold text-slate-600">Striker</label>
-              <select
-                value={selStriker}
-                onChange={(e) => setSelStriker(e.target.value)}
-                className="w-full rounded-lg border border-slate-300 p-2 text-sm"
-              >
-                <option value="">-- Pick Striker --</option>
-                {availableBatters.map((id) => (
-                  <option key={id} value={id}>
-                    {playersMap[id]?.name || id}
-                  </option>
-                ))}
-              </select>
-
-              <label className="text-xs font-bold text-slate-600">Non-Striker</label>
-              <select
-                value={selNonStriker}
-                onChange={(e) => setSelNonStriker(e.target.value)}
-                className="w-full rounded-lg border border-slate-300 p-2 text-sm"
-              >
-                <option value="">-- Pick Non-Striker --</option>
-                {availableBatters
-                  .filter((id) => id !== selStriker)
-                  .map((id) => (
-                    <option key={id} value={id}>
-                      {playersMap[id]?.name || id}
-                    </option>
-                  ))}
-              </select>
-
-              <label className="text-xs font-bold text-slate-600">Opening Bowler</label>
-              <select
-                value={selBowler}
-                onChange={(e) => setSelBowler(e.target.value)}
-                className="w-full rounded-lg border border-slate-300 p-2 text-sm"
-              >
-                <option value="">-- Pick Bowler --</option>
-                {availableBowlers.map((id) => (
-                  <option key={id} value={id}>
-                    {playersMap[id]?.name || id}
-                  </option>
-                ))}
-              </select>
-            </div>
-            <div className="flex gap-2 pt-2">
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4 backdrop-blur-[2px]"
+          onClick={() => setOpenersModal(false)}
+        >
+          <div
+            className="max-h-[88vh] w-full max-w-md overflow-hidden rounded-2xl bg-white shadow-2xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between bg-slate-900 px-5 py-3.5 text-white">
+              <div>
+                <div className="text-[10px] font-extrabold uppercase tracking-wider text-emerald-300">
+                  {nextBattingTeam.shortName} batting • {nextBowlingTeam.shortName} bowling
+                </div>
+                <h2 className="text-base font-extrabold">Start {inningsLabel(nextInningsNum)}</h2>
+              </div>
               <button
+                type="button"
                 onClick={() => setOpenersModal(false)}
-                className="flex-1 rounded-lg border border-slate-300 py-2.5 text-xs font-bold"
+                className="flex h-8 w-8 items-center justify-center rounded-lg bg-white/10 text-lg font-bold text-white hover:bg-white/20"
               >
-                Cancel
+                ×
               </button>
-              <button
-                disabled={!selStriker || !selNonStriker || !selBowler}
-                onClick={async () => {
-                  await sendEvent({
-                    kind: 'openers_set',
-                    innings: activeSnap.status === 'INNINGS_BREAK' ? 2 : activeSnap.currentInnings,
-                    strikerId: selStriker,
-                    nonStrikerId: selNonStriker,
-                    bowlerId: selBowler,
-                  });
-                  setOpenersModal(false);
-                }}
-                className="flex-1 rounded-lg bg-[#009270] py-2.5 text-xs font-bold text-white disabled:opacity-40"
-              >
-                Start Play
-              </button>
+            </div>
+            <div className="space-y-3 overflow-y-auto p-5">
+              <div className="space-y-2.5">
+                <div>
+                  <label className="text-xs font-bold text-slate-600">Striker ({nextBattingTeam.shortName})</label>
+                  <select
+                    value={selStriker}
+                    onChange={(e) => setSelStriker(e.target.value)}
+                    className="mt-1 w-full rounded-lg border border-slate-300 p-2.5 text-sm"
+                  >
+                    <option value="">-- Pick Striker --</option>
+                    {availableBatters.map((id) => (
+                      <option key={id} value={id}>
+                        {playersMap[id]?.name || id}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div>
+                  <label className="text-xs font-bold text-slate-600">Non-Striker ({nextBattingTeam.shortName})</label>
+                  <select
+                    value={selNonStriker}
+                    onChange={(e) => setSelNonStriker(e.target.value)}
+                    className="mt-1 w-full rounded-lg border border-slate-300 p-2.5 text-sm"
+                  >
+                    <option value="">-- Pick Non-Striker --</option>
+                    {availableBatters
+                      .filter((id) => id !== selStriker)
+                      .map((id) => (
+                        <option key={id} value={id}>
+                          {playersMap[id]?.name || id}
+                        </option>
+                      ))}
+                  </select>
+                </div>
+
+                <div>
+                  <label className="text-xs font-bold text-slate-600">Opening Bowler ({nextBowlingTeam.shortName})</label>
+                  <select
+                    value={selBowler}
+                    onChange={(e) => setSelBowler(e.target.value)}
+                    className="mt-1 w-full rounded-lg border border-slate-300 p-2.5 text-sm"
+                  >
+                    <option value="">-- Pick Bowler --</option>
+                    {availableBowlers.map((id) => (
+                      <option key={id} value={id}>
+                        {playersMap[id]?.name || id}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+              <div className="flex gap-2 pt-2">
+                <button
+                  onClick={() => setOpenersModal(false)}
+                  className="flex-1 rounded-lg border border-slate-300 py-2.5 text-xs font-bold text-slate-700"
+                >
+                  Cancel
+                </button>
+                <button
+                  disabled={!selStriker || !selNonStriker || !selBowler}
+                  onClick={async () => {
+                    await sendEvent({
+                      kind: 'openers_set',
+                      innings: nextInningsNum,
+                      isSuperOver: nextInningsNum >= 3,
+                      strikerId: selStriker,
+                      nonStrikerId: selNonStriker,
+                      bowlerId: selBowler,
+                    });
+                    setSelStriker('');
+                    setSelNonStriker('');
+                    setSelBowler('');
+                    setOpenersModal(false);
+                  }}
+                  className="flex-1 rounded-lg bg-[#009270] py-2.5 text-xs font-extrabold text-white hover:bg-[#007a5e] disabled:opacity-40"
+                >
+                  Start {inningsLabel(nextInningsNum)}
+                </button>
+              </div>
             </div>
           </div>
         </div>

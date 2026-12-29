@@ -156,6 +156,7 @@ export interface MatchLiveSnapshot {
   oversLimit: number;
   maxOversPerBowler: number;
   tossSummary: string;
+  resultType?: string;
   resultSummary: string;
   winnerTeamId?: string;
   potmPlayerId?: string;

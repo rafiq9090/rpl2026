@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Link, useLocation } from 'react-router-dom';
+import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { API_BASE, apiFetch, mediaUrl } from '../lib/api';
 import type { AuthUser, MatchLiveSnapshot, PlayerInfo, Sponsor, TeamSummary, TickerItem } from '../types/rpl';
 import { Avatar } from '../components/Avatar';
@@ -12,6 +12,7 @@ function toLocalInputValue(epochSec: number): string {
 }
 
 export default function AdminPage() {
+  const navigate = useNavigate();
   const [user, setUser] = useState<AuthUser | null>(null);
   const [authChecked, setAuthChecked] = useState(false);
   const [username, setUsername] = useState('');
@@ -48,6 +49,7 @@ export default function AdminPage() {
   const [xiB, setXiB] = useState<string[]>([]);
   const [tossWinner, setTossWinner] = useState('');
   const [tossDecision, setTossDecision] = useState<'BAT' | 'BOWL'>('BAT');
+  const [savingSetup, setSavingSetup] = useState(false);
 
   // Reschedule modal
   const [editMatch, setEditMatch] = useState<TickerItem | null>(null);
@@ -97,6 +99,19 @@ export default function AdminPage() {
   useEffect(() => {
     if (user) refreshData();
   }, [user]);
+
+  useEffect(() => {
+    if (!setupMatch && !editMatch && !completeMatch) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setSetupMatch(null);
+        setEditMatch(null);
+        setCompleteMatch(null);
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [setupMatch, editMatch, completeMatch]);
 
   const handleLogin = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -363,8 +378,9 @@ export default function AdminPage() {
       setSquadB(tb.players || []);
       setXiA(snap.teamAXi?.length ? snap.teamAXi : (ta.players || []).slice(0, 11).map((p) => p.id));
       setXiB(snap.teamBXi?.length ? snap.teamBXi : (tb.players || []).slice(0, 11).map((p) => p.id));
-      setTossWinner(snap.teamA.id);
-      setTossDecision('BAT');
+      const summary = (snap.tossSummary || '').toLowerCase();
+      setTossWinner(summary.startsWith(snap.teamB.name.toLowerCase()) ? snap.teamB.id : snap.teamA.id);
+      setTossDecision(summary.includes('elected to bowl') ? 'BOWL' : 'BAT');
     } catch (err: unknown) {
       showError(err, 'Failed to open match setup');
     }
@@ -378,10 +394,13 @@ export default function AdminPage() {
     }
   };
 
-  const saveSetup = async () => {
+  const saveSetup = async (openScorer = false) => {
     if (!setupMatch) return;
+    setSavingSetup(true);
     try {
-      await apiFetch(`/api/admin/matches/${setupMatch.matchId}/setup`, {
+      const targetId = setupMatch.matchId;
+      const targetNum = setupMatch.matchNumber;
+      await apiFetch(`/api/admin/matches/${targetId}/setup`, {
         method: 'PUT',
         body: JSON.stringify({
           teamAXi: xiA,
@@ -391,10 +410,16 @@ export default function AdminPage() {
           status: 'LIVE',
         }),
       });
-      showSuccess(`Match #${setupMatch.matchNumber} XI & Toss saved — ready for scoring!`);
+      setSetupMatch(null);
+      showSuccess(`Match #${targetNum} XI & Toss saved — ready for scoring!`);
       refreshData();
+      if (openScorer) {
+        navigate(`/scorer/${targetId}`);
+      }
     } catch (err: unknown) {
       showError(err, 'Failed to save Playing XI & Toss');
+    } finally {
+      setSavingSetup(false);
     }
   };
 
@@ -671,93 +696,6 @@ export default function AdminPage() {
         </div>
         )}
 
-        {/* Visual Playing XI & Toss Picker */}
-        {activeTab === 'matches' && setupMatch && (
-          <div className="space-y-4 rounded-xl border-2 border-[#009270] bg-white p-4 shadow-sm">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <h2 className="text-base font-extrabold text-slate-900">
-                Setup Match #{setupMatch.matchNumber}: {setupMatch.teamA.shortName} vs {setupMatch.teamB.shortName}
-              </h2>
-              <Link
-                to={`/scorer/${setupMatch.matchId}`}
-                className="rounded-lg bg-slate-900 px-3 py-1.5 text-xs font-bold text-white"
-              >
-                Open Live Scorer Pad →
-              </Link>
-            </div>
-
-            <div className="grid gap-3 rounded-lg bg-slate-50 p-3 sm:grid-cols-2">
-              <div>
-                <label className="text-xs font-bold text-slate-600">Toss Winner</label>
-                <div className="mt-1 flex gap-2">
-                  {[setupMatch.teamA, setupMatch.teamB].map((t) => (
-                    <button
-                      key={t.id}
-                      onClick={() => setTossWinner(t.id)}
-                      className={`flex-1 rounded-lg py-2 text-xs font-bold ${
-                        tossWinner === t.id ? 'bg-[#009270] text-white' : 'bg-white border border-slate-200 text-slate-700'
-                      }`}
-                    >
-                      {t.shortName}
-                    </button>
-                  ))}
-                </div>
-              </div>
-              <div>
-                <label className="text-xs font-bold text-slate-600">Decision</label>
-                <div className="mt-1 flex gap-2">
-                  {(['BAT', 'BOWL'] as const).map((d) => (
-                    <button
-                      key={d}
-                      onClick={() => setTossDecision(d)}
-                      className={`flex-1 rounded-lg py-2 text-xs font-bold ${
-                        tossDecision === d ? 'bg-[#009270] text-white' : 'bg-white border border-slate-200 text-slate-700'
-                      }`}
-                    >
-                      {d}
-                    </button>
-                  ))}
-                </div>
-              </div>
-            </div>
-
-            <div className="grid gap-4 sm:grid-cols-2">
-              {[
-                { label: `${setupMatch.teamA.name} (${xiA.length}/11)`, list: squadA, xi: xiA, setXi: setXiA },
-                { label: `${setupMatch.teamB.name} (${xiB.length}/11)`, list: squadB, xi: xiB, setXi: setXiB },
-              ].map((side) => (
-                <div key={side.label}>
-                  <h3 className="mb-2 text-xs font-extrabold uppercase text-slate-600">{side.label}</h3>
-                  <div className="grid grid-cols-2 gap-1.5">
-                    {side.list.map((p) => {
-                      const active = side.xi.includes(p.id);
-                      return (
-                        <button
-                          key={p.id}
-                          onClick={() => toggleXI(side.xi, side.setXi, p.id)}
-                          className={`flex items-center gap-2 rounded-lg border p-2 text-left text-xs ${
-                            active ? 'border-[#009270] bg-emerald-50 font-bold' : 'border-slate-200 bg-white text-slate-600'
-                          }`}
-                        >
-                          <Avatar src={p.photoSmUrl} name={p.name} size={28} />
-                          <span className="truncate">{p.name}</span>
-                        </button>
-                      );
-                    })}
-                  </div>
-                </div>
-              ))}
-            </div>
-
-            <button
-              onClick={saveSetup}
-              className="w-full rounded-lg bg-[#009270] py-3 text-sm font-extrabold text-white hover:bg-[#007a5e]"
-            >
-              Save Playing XI & Start Match
-            </button>
-          </div>
-        )}
-
         {/* Sponsor Ads Control */}
         {activeTab === 'sponsors' && user.role === 'ADMIN' && (
           <div id="sponsors" className="space-y-4 rounded-xl border border-slate-200 bg-white p-4 shadow-xs">
@@ -996,6 +934,236 @@ export default function AdminPage() {
           </div>
         )}
       </main>
+
+      {/* XI & Toss Setup Modal */}
+      {setupMatch && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-3 backdrop-blur-[2px] sm:p-5"
+          onClick={() => setSetupMatch(null)}
+        >
+          <div
+            className="flex max-h-[92vh] w-full max-w-4xl flex-col overflow-hidden rounded-2xl bg-white shadow-2xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            {/* Sticky Modal Header */}
+            <div className="flex items-start justify-between gap-3 border-b border-slate-200 bg-slate-900 px-5 py-4 text-white">
+              <div>
+                <div className="flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-emerald-300">
+                  <span>Match #{setupMatch.matchNumber}</span>
+                  <span>•</span>
+                  <span>{setupMatch.stage}</span>
+                  <span>•</span>
+                  <span>{setupMatch.oversLimit} Overs</span>
+                </div>
+                <div className="mt-1 flex items-center gap-2.5 text-base font-extrabold sm:text-lg">
+                  <Avatar src={setupMatch.teamA.logoUrl} name={setupMatch.teamA.shortName} size={28} />
+                  <span>{setupMatch.teamA.name}</span>
+                  <span className="text-xs font-semibold text-slate-400">vs</span>
+                  <Avatar src={setupMatch.teamB.logoUrl} name={setupMatch.teamB.shortName} size={28} />
+                  <span>{setupMatch.teamB.name}</span>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setSetupMatch(null)}
+                aria-label="Close setup modal"
+                className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-white/10 text-lg font-bold text-white transition hover:bg-white/20"
+              >
+                ×
+              </button>
+            </div>
+
+            {/* Scrollable Modal Body */}
+            <div className="flex-1 space-y-5 overflow-y-auto p-4 sm:p-5">
+              {/* Toss Section */}
+              <div className="rounded-xl border border-slate-200 bg-slate-50 p-3.5">
+                <div className="grid gap-3 sm:grid-cols-2">
+                  <div>
+                    <label className="text-[11px] font-extrabold uppercase tracking-wider text-slate-500">
+                      Toss Winner
+                    </label>
+                    <div className="mt-1.5 flex gap-2">
+                      {[setupMatch.teamA, setupMatch.teamB].map((t) => (
+                        <button
+                          key={t.id}
+                          type="button"
+                          onClick={() => setTossWinner(t.id)}
+                          className={`flex flex-1 items-center justify-center gap-2 rounded-lg border px-3 py-2.5 text-xs font-extrabold transition ${
+                            tossWinner === t.id
+                              ? 'border-[#009270] bg-[#009270] text-white shadow-xs'
+                              : 'border-slate-200 bg-white text-slate-700 hover:border-[#009270]/50'
+                          }`}
+                        >
+                          <Avatar src={t.logoUrl} name={t.shortName} size={20} />
+                          <span>{t.shortName}</span>
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                  <div>
+                    <label className="text-[11px] font-extrabold uppercase tracking-wider text-slate-500">
+                      Decision
+                    </label>
+                    <div className="mt-1.5 flex gap-2">
+                      {(['BAT', 'BOWL'] as const).map((d) => (
+                        <button
+                          key={d}
+                          type="button"
+                          onClick={() => setTossDecision(d)}
+                          className={`flex-1 rounded-lg border py-2.5 text-xs font-extrabold transition ${
+                            tossDecision === d
+                              ? 'border-[#009270] bg-[#009270] text-white shadow-xs'
+                              : 'border-slate-200 bg-white text-slate-700 hover:border-[#009270]/50'
+                          }`}
+                        >
+                          {d === 'BAT' ? 'Bat First' : 'Bowl First'}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                </div>
+                <div className="mt-2.5 flex items-center gap-2 border-t border-slate-200/80 pt-2 text-xs font-semibold text-emerald-800">
+                  <span className="h-1.5 w-1.5 rounded-full bg-[#009270]" />
+                  <span>
+                    {(tossWinner === setupMatch.teamB.id ? setupMatch.teamB.name : setupMatch.teamA.name)} won the toss
+                    and elected to {tossDecision === 'BOWL' ? 'bowl' : 'bat'} first.
+                  </span>
+                </div>
+              </div>
+
+              {/* Playing XI Pickers */}
+              <div className="grid gap-5 md:grid-cols-2">
+                {[
+                  { team: setupMatch.teamA, list: squadA, xi: xiA, setXi: setXiA },
+                  { team: setupMatch.teamB, list: squadB, xi: xiB, setXi: setXiB },
+                ].map((side) => {
+                  const full = side.xi.length === 11;
+                  return (
+                    <div key={side.team.id} className="space-y-2.5">
+                      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 pb-2">
+                        <div className="flex items-center gap-2">
+                          <Avatar src={side.team.logoUrl} name={side.team.shortName} size={24} />
+                          <h3 className="text-xs font-extrabold uppercase tracking-wide text-slate-800">
+                            {side.team.name}
+                          </h3>
+                        </div>
+                        <div className="flex items-center gap-1.5">
+                          <span
+                            className={`rounded-full px-2 py-0.5 text-[10px] font-extrabold tabular-nums ${
+                              full ? 'bg-emerald-100 text-emerald-800' : 'bg-amber-100 text-amber-800'
+                            }`}
+                          >
+                            {side.xi.length}/11
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => side.setXi(side.list.slice(0, 11).map((p) => p.id))}
+                            className="rounded border border-slate-200 bg-slate-50 px-1.5 py-0.5 text-[10px] font-bold text-slate-600 hover:bg-slate-100"
+                          >
+                            Top 11
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => side.setXi([])}
+                            className="rounded border border-slate-200 bg-slate-50 px-1.5 py-0.5 text-[10px] font-bold text-slate-600 hover:bg-slate-100"
+                          >
+                            Clear
+                          </button>
+                        </div>
+                      </div>
+
+                      <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-2">
+                        {side.list.map((p) => {
+                          const active = side.xi.includes(p.id);
+                          const disabled = !active && side.xi.length >= 11;
+                          const shortRole =
+                            p.role === 'ALL_ROUNDER'
+                              ? 'AR'
+                              : p.role === 'WK_BATTER'
+                              ? 'WK'
+                              : p.role === 'BOWLER'
+                              ? 'BOWL'
+                              : 'BAT';
+                          return (
+                            <button
+                              key={p.id}
+                              type="button"
+                              disabled={disabled}
+                              onClick={() => toggleXI(side.xi, side.setXi, p.id)}
+                              className={`flex items-center justify-between gap-2 rounded-xl border p-2 text-left transition ${
+                                active
+                                  ? 'border-[#009270] bg-emerald-50/90 shadow-xs'
+                                  : 'border-slate-200 bg-white text-slate-600 hover:border-slate-300 disabled:opacity-45'
+                              }`}
+                            >
+                              <div className="flex min-w-0 items-center gap-2">
+                                <Avatar src={p.photoSmUrl} name={p.name} size={30} />
+                                <div className="min-w-0">
+                                  <div className={`truncate text-xs ${active ? 'font-extrabold text-slate-900' : 'font-semibold text-slate-700'}`}>
+                                    {p.name}
+                                  </div>
+                                  <div className="text-[10px] font-semibold uppercase tracking-wide text-slate-400">
+                                    {shortRole}{p.category ? ` • ${p.category}` : ''}
+                                  </div>
+                                </div>
+                              </div>
+                              <span
+                                className={`flex h-5 w-5 shrink-0 items-center justify-center rounded-full text-[10px] font-black ${
+                                  active ? 'bg-[#009270] text-white' : 'border border-slate-300 bg-slate-50 text-transparent'
+                                }`}
+                              >
+                                ✓
+                              </span>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+
+            {/* Sticky Modal Footer */}
+            <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-200 bg-slate-50 px-5 py-3">
+              <div className="text-xs font-semibold">
+                {xiA.length < 11 || xiB.length < 11 ? (
+                  <span className="text-amber-700">
+                    Heads up: fewer than 11 players selected ({xiA.length} vs {xiB.length}).
+                  </span>
+                ) : (
+                  <span className="text-emerald-700">Both Playing XIs are complete (11 vs 11).</span>
+                )}
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => setSetupMatch(null)}
+                  className="rounded-lg border border-slate-300 bg-white px-4 py-2 text-xs font-bold text-slate-700 hover:bg-slate-100"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  disabled={savingSetup || xiA.length < 2 || xiB.length < 2}
+                  onClick={() => saveSetup(false)}
+                  className="rounded-lg bg-slate-900 px-4 py-2 text-xs font-extrabold text-white hover:bg-slate-800 disabled:opacity-40"
+                >
+                  {savingSetup ? 'Saving…' : 'Save XI & Toss'}
+                </button>
+                <button
+                  type="button"
+                  disabled={savingSetup || xiA.length < 2 || xiB.length < 2}
+                  onClick={() => saveSetup(true)}
+                  className="rounded-lg bg-[#009270] px-4 py-2 text-xs font-extrabold text-white hover:bg-[#007a5e] disabled:opacity-40"
+                >
+                  {savingSetup ? 'Saving…' : 'Save & Open Scorer →'}
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Reschedule Modal */}
       {editMatch && (
