@@ -8,13 +8,20 @@ export function useMatchStream(matchId: string | undefined, initial: MatchLiveSn
   const [snapshot, setSnapshot] = useState<MatchLiveSnapshot | null>(initial);
   const [status, setStatus] = useState<ConnectionStatus>('reconnecting');
   const revRef = useRef<number>(initial?.revision ?? -1);
+  const prevMatchIdRef = useRef<string | undefined>(matchId);
 
   useEffect(() => {
-    if (initial && initial.revision > revRef.current) {
+    if (prevMatchIdRef.current !== matchId) {
+      prevMatchIdRef.current = matchId;
+      revRef.current = initial && initial.matchId === matchId ? initial.revision : -1;
+      setSnapshot(initial && initial.matchId === matchId ? initial : null);
+      return;
+    }
+    if (initial && initial.matchId === matchId && initial.revision > revRef.current) {
       revRef.current = initial.revision;
       setSnapshot(initial);
     }
-  }, [initial]);
+  }, [matchId, initial]);
 
   useEffect(() => {
     if (!matchId) return;

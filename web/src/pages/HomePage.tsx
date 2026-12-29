@@ -27,19 +27,41 @@ export function HomePage() {
   const [error, setError] = useState('');
 
   useEffect(() => {
-    apiFetch<BootstrapData>('/api/bootstrap')
-      .then((res) => {
-        setData(res);
-        setTicker(res.ticker || []);
-        setStandings(res.standings || []);
-        setLeaderboards(res.leaderboards || null);
-        setSponsors(res.sponsors || []);
-      })
-      .catch((e) => setError(e.message));
+    let cancelled = false;
+    let retryTimer: ReturnType<typeof setTimeout> | undefined;
+
+    const loadBootstrap = (attempt: number) => {
+      apiFetch<BootstrapData>('/api/bootstrap')
+        .then((res) => {
+          if (cancelled) return;
+          setError('');
+          setData(res);
+          setTicker(res.ticker || []);
+          setStandings(res.standings || []);
+          setLeaderboards(res.leaderboards || null);
+          setSponsors(res.sponsors || []);
+        })
+        .catch((e) => {
+          if (cancelled) return;
+          if (attempt < 2) {
+            retryTimer = setTimeout(() => loadBootstrap(attempt + 1), 3000);
+          }
+          setError(e.message);
+        });
+    };
+
+    loadBootstrap(0);
+    return () => {
+      cancelled = true;
+      if (retryTimer) clearTimeout(retryTimer);
+    };
   }, []);
 
   const sseStatus = useTournamentStream(
-    (items) => setTicker(items),
+    (items) => {
+      setTicker(items);
+      setError('');
+    },
     (rows) => setStandings(rows),
     (lb) => setLeaderboards(lb),
     (sp) => setSponsors(sp),
@@ -71,11 +93,7 @@ export function HomePage() {
           </div>
           {ticker.length === 0 ? (
             <div className="rounded-lg border border-slate-200 bg-white p-6 text-center text-sm text-slate-500">
-              No matches scheduled yet.{' '}
-              <Link to="/admin" className="font-semibold text-[#009270] underline">
-                Open Admin Console
-              </Link>{' '}
-              to create or generate the RPL 2026–27 schedule.
+              No matches scheduled yet. Check back soon for the RPL 2026–27 fixtures.
             </div>
           ) : (
             <div className="flex gap-3 overflow-x-auto pb-2">

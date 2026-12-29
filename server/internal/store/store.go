@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/url"
 	"strings"
 	"time"
 
@@ -41,6 +42,7 @@ func newID(prefix string) string {
 // --- Auth ---
 
 func (s *Store) Login(ctx context.Context, username, password, ip, ua string) (*auth.User, string, error) {
+	username = strings.TrimSpace(username)
 	var u auth.User
 	var hash string
 	err := s.pools.Reader.QueryRowContext(ctx, `
@@ -178,24 +180,10 @@ func (s *Store) GetPlayerProfile(ctx context.Context, playerID string) (map[stri
 	p.IsWK = wkInt == 1
 
 	team, _, _ := s.GetTeamWithPlayers(ctx, p.TeamID)
-	lb, _ := s.GetLeaderboards(ctx)
-	var stat *model.LeaderboardEntry
 	snaps, _ := s.loadAllSnapshots(ctx)
 	teamsMap := s.teamsMap(ctx)
 	playersMap := s.playersMap(ctx)
-	full := engine.ComputeLeaderboards(teamsMap, playersMap, snaps, 1, 0)
-	_ = lb
-	for _, list := range [][]model.LeaderboardEntry{full.MostRuns, full.MostWickets} {
-		for i := range list {
-			if list[i].PlayerID == playerID {
-				stat = &list[i]
-				break
-			}
-		}
-		if stat != nil {
-			break
-		}
-	}
+	stat := engine.ComputePlayerStats(teamsMap, playersMap, snaps, playerID)
 
 	return map[string]any{
 		"player": p,
@@ -366,9 +354,54 @@ type SponsorInput struct {
 	IsActive  *bool  `json:"isActive"`
 }
 
+type UpdateSponsorInput struct {
+	Name      *string `json:"name"`
+	Tagline   *string `json:"tagline"`
+	MediaType *string `json:"mediaType"`
+	ImageURL  *string `json:"imageUrl"`
+	PosterURL *string `json:"posterUrl"`
+	LinkURL   *string `json:"linkUrl"`
+	Placement *string `json:"placement"`
+	SortOrder *int    `json:"sortOrder"`
+	IsActive  *bool   `json:"isActive"`
+}
+
+func validateHTTPURL(raw string) error {
+	s := strings.TrimSpace(raw)
+	if s == "" {
+		return nil
+	}
+	u, err := url.Parse(s)
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
+		return fmt.Errorf("invalid link URL (must start with http:// or https://)")
+	}
+	return nil
+}
+
+func validateMediaURL(raw string) error {
+	s := strings.TrimSpace(raw)
+	if s == "" || strings.HasPrefix(s, "/media/") {
+		return nil
+	}
+	u, err := url.Parse(s)
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
+		return fmt.Errorf("invalid media URL (must be /media/... or http(s)://...)")
+	}
+	return nil
+}
+
 func (s *Store) CreateSponsor(ctx context.Context, in SponsorInput) (model.Sponsor, error) {
 	if strings.TrimSpace(in.Name) == "" && strings.TrimSpace(in.ImageURL) == "" {
 		return model.Sponsor{}, fmt.Errorf("sponsor image/video or name is required")
+	}
+	if err := validateHTTPURL(in.LinkURL); err != nil {
+		return model.Sponsor{}, err
+	}
+	if err := validateMediaURL(in.ImageURL); err != nil {
+		return model.Sponsor{}, err
+	}
+	if err := validateMediaURL(in.PosterURL); err != nil {
+		return model.Sponsor{}, err
 	}
 	placement := in.Placement
 	if placement == "" {
@@ -402,7 +435,7 @@ func (s *Store) CreateSponsor(ctx context.Context, in SponsorInput) (model.Spons
 	return sp, err
 }
 
-func (s *Store) UpdateSponsor(ctx context.Context, id string, in SponsorInput) error {
+func (s *Store) UpdateSponsor(ctx context.Context, id string, in UpdateSponsorInput) error {
 	var curName, curTag, curType, curImg, curPoster, curLink, curPlace string
 	var curOrder, curActive int
 	err := s.pools.Reader.QueryRowContext(ctx, `
@@ -414,29 +447,46 @@ func (s *Store) UpdateSponsor(ctx context.Context, id string, in SponsorInput) e
 	if err != nil {
 		return err
 	}
-	if strings.TrimSpace(in.Name) != "" {
-		curName = strings.TrimSpace(in.Name)
+	if in.Name != nil {
+		curName = strings.TrimSpace(*in.Name)
 	}
-	if in.Tagline != "" {
-		curTag = strings.TrimSpace(in.Tagline)
+	if in.Tagline != nil {
+		curTag = strings.TrimSpace(*in.Tagline)
 	}
-	if in.MediaType != "" {
-		curType = strings.ToUpper(strings.TrimSpace(in.MediaType))
+	if in.MediaType != nil {
+		mt := strings.ToUpper(strings.TrimSpace(*in.MediaType))
+		if mt == "VIDEO" {
+			curType = "VIDEO"
+		} else {
+			curType = "IMAGE"
+		}
 	}
-	if in.ImageURL != "" {
-		curImg = strings.TrimSpace(in.ImageURL)
+	if in.ImageURL != nil {
+		if err := validateMediaURL(*in.ImageURL); err != nil {
+			return err
+		}
+		curImg = strings.TrimSpace(*in.ImageURL)
 	}
-	if in.PosterURL != "" {
-		curPoster = strings.TrimSpace(in.PosterURL)
+	if in.PosterURL != nil {
+		if err := validateMediaURL(*in.PosterURL); err != nil {
+			return err
+		}
+		curPoster = strings.TrimSpace(*in.PosterURL)
 	}
-	if in.LinkURL != "" {
-		curLink = strings.TrimSpace(in.LinkURL)
+	if in.LinkURL != nil {
+		if err := validateHTTPURL(*in.LinkURL); err != nil {
+			return err
+		}
+		curLink = strings.TrimSpace(*in.LinkURL)
 	}
-	if in.Placement != "" {
-		curPlace = in.Placement
+	if in.Placement != nil && strings.TrimSpace(*in.Placement) != "" {
+		curPlace = strings.ToUpper(strings.TrimSpace(*in.Placement))
 	}
-	if in.SortOrder != 0 {
-		curOrder = in.SortOrder
+	if in.SortOrder != nil {
+		curOrder = *in.SortOrder
+		if curOrder < 0 {
+			curOrder = 0
+		}
 	}
 	if in.IsActive != nil {
 		if *in.IsActive {
@@ -946,15 +996,15 @@ func (s *Store) AppendEvents(ctx context.Context, matchID string, user *auth.Use
 		toInsert = append(toInsert, ev)
 	}
 	if allDup && len(incoming) > 0 {
-		snap, err := s.recomputeAndSaveSnapshotTx(ctx, tx, matchID)
+		_ = tx.Rollback()
+		snap, err := s.GetMatchSnapshot(ctx, matchID)
 		if err != nil {
 			return model.MatchLiveSnapshot{}, false, err
 		}
-		_ = tx.Commit()
 		return snap, true, nil
 	}
 
-	if expectedRev >= 0 && expectedRev != rev {
+	if expectedRev < 0 || expectedRev != rev {
 		return model.MatchLiveSnapshot{}, false, ErrRevisionConflict
 	}
 
@@ -1046,10 +1096,11 @@ func (s *Store) AppendEvents(ctx context.Context, matchID string, user *auth.Use
 	if _, err := tx.ExecContext(ctx, `
 		UPDATE matches
 		SET revision = ?, last_seq = ?, status = ?, winner_team_id = COALESCE(?, winner_team_id),
+		    result_type = CASE WHEN ? != '' THEN ? ELSE result_type END,
 		    result_summary = CASE WHEN ? != '' THEN ? ELSE result_summary END,
 		    active_scorer_id = ?, scorer_lock_until = ?, updated_at = ?
 		WHERE id = ?
-	`, cfg.Revision, cfg.LastSeq, snap.Status, winID, snap.ResultSummary, snap.ResultSummary, user.ID, now+300, now, matchID); err != nil {
+	`, cfg.Revision, cfg.LastSeq, snap.Status, winID, snap.ResultType, snap.ResultType, snap.ResultSummary, snap.ResultSummary, user.ID, now+300, now, matchID); err != nil {
 		return model.MatchLiveSnapshot{}, false, err
 	}
 
@@ -1070,14 +1121,22 @@ func (s *Store) UndoLastEvent(ctx context.Context, matchID string, user *auth.Us
 	defer tx.Rollback()
 
 	var rev int64
-	err = tx.QueryRowContext(ctx, `SELECT revision FROM matches WHERE id = ?`, matchID).Scan(&rev)
+	var activeID sql.NullString
+	var lockUntil int64
+	err = tx.QueryRowContext(ctx, `
+		SELECT revision, active_scorer_id, scorer_lock_until FROM matches WHERE id = ?
+	`, matchID).Scan(&rev, &activeID, &lockUntil)
 	if errors.Is(err, sql.ErrNoRows) {
-		return model.MatchLiveSnapshot{}, ErrNotFound
+		return model.MatchLiveSnapshot{}, err
 	}
 	if err != nil {
 		return model.MatchLiveSnapshot{}, err
 	}
-	if expectedRev >= 0 && expectedRev != rev {
+	now := time.Now().Unix()
+	if user.Role != "ADMIN" && activeID.Valid && activeID.String != "" && activeID.String != user.ID && lockUntil > now {
+		return model.MatchLiveSnapshot{}, ErrScorerLocked
+	}
+	if expectedRev < 0 || expectedRev != rev {
 		return model.MatchLiveSnapshot{}, ErrRevisionConflict
 	}
 
@@ -1095,7 +1154,6 @@ func (s *Store) UndoLastEvent(ctx context.Context, matchID string, user *auth.Us
 		return model.MatchLiveSnapshot{}, err
 	}
 
-	now := time.Now().Unix()
 	if _, err := tx.ExecContext(ctx, `UPDATE match_events SET is_deleted = 1, edited_at = ? WHERE id = ?`, now, lastID); err != nil {
 		return model.MatchLiveSnapshot{}, err
 	}
@@ -1103,9 +1161,36 @@ func (s *Store) UndoLastEvent(ctx context.Context, matchID string, user *auth.Us
 	var newLastSeq sql.NullInt64
 	_ = tx.QueryRowContext(ctx, `SELECT MAX(seq) FROM match_events WHERE match_id = ? AND is_deleted = 0`, matchID).Scan(&newLastSeq)
 
+	// Recompute snapshot from remaining events to derive accurate status (e.g. LIVE vs INNINGS_BREAK vs UPCOMING).
+	cfg, err := s.loadMatchConfigTx(ctx, tx, matchID)
+	if err != nil {
+		return model.MatchLiveSnapshot{}, err
+	}
+	remEvents, err := s.loadMatchEventsTx(ctx, tx, matchID)
+	if err != nil {
+		return model.MatchLiveSnapshot{}, err
+	}
+	newStatus := "UPCOMING"
+	if len(remEvents) > 0 {
+		newStatus = "LIVE"
+	} else if cfg.TossWinnerID != "" {
+		newStatus = "TOSS"
+	}
+	cfg.Status = newStatus
+	cfg.Revision = rev + 1
+	cfg.LastSeq = newLastSeq.Int64
+	snap, err := engine.ComputeMatchState(cfg, remEvents)
+	if err != nil {
+		return model.MatchLiveSnapshot{}, err
+	}
+
 	if _, err := tx.ExecContext(ctx, `
-		UPDATE matches SET revision = revision + 1, last_seq = ?, status = 'LIVE', updated_at = ? WHERE id = ?
-	`, newLastSeq.Int64, now, matchID); err != nil {
+		UPDATE matches
+		SET revision = ?, last_seq = ?, status = ?,
+		    winner_team_id = CASE WHEN ? != '' THEN ? ELSE NULL END,
+		    result_type = ?, result_summary = ?, updated_at = ?
+		WHERE id = ?
+	`, cfg.Revision, cfg.LastSeq, snap.Status, snap.WinnerTeamID, snap.WinnerTeamID, snap.ResultType, snap.ResultSummary, now, matchID); err != nil {
 		return model.MatchLiveSnapshot{}, err
 	}
 
@@ -1114,8 +1199,7 @@ func (s *Store) UndoLastEvent(ctx context.Context, matchID string, user *auth.Us
 		VALUES (?, 'BALL_UNDO', 'match_event', ?, ?, ?, ?)
 	`, user.ID, lastID, fmt.Sprintf(`{"matchId":%q,"seq":%d}`, matchID, maxSeq), ip, now)
 
-	snap, err := s.recomputeAndSaveSnapshotTx(ctx, tx, matchID)
-	if err != nil {
+	if err := s.saveSnapshotTx(ctx, tx, snap); err != nil {
 		return model.MatchLiveSnapshot{}, err
 	}
 	if err := tx.Commit(); err != nil {

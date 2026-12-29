@@ -179,6 +179,89 @@ func ComputeLeaderboards(
 	return lb
 }
 
+// ComputePlayerStats aggregates season batting & bowling stats for a single player without Top-10 truncation.
+func ComputePlayerStats(
+	teams map[string]model.TeamSummary,
+	players map[string]model.PlayerInfo,
+	matches []model.MatchLiveSnapshot,
+	playerID string,
+) *model.LeaderboardEntry {
+	var a *playerAgg
+	for _, m := range matches {
+		if m.Status != "LIVE" && m.Status != "INNINGS_BREAK" && m.Status != "COMPLETED" {
+			continue
+		}
+		for _, inn := range m.Innings {
+			if inn.IsSuperOver {
+				continue
+			}
+			for _, b := range inn.Batters {
+				if b.PlayerID != playerID {
+					continue
+				}
+				if a == nil {
+					p := players[playerID]
+					a = &playerAgg{player: p, team: teams[p.TeamID], matches: map[string]bool{}, bestRuns: 999}
+				}
+				a.matches[m.MatchID] = true
+				a.batInnings++
+				a.runs += b.Runs
+				a.balls += b.Balls
+				a.fours += b.Fours
+				a.sixes += b.Sixes
+				if b.Runs > a.highest {
+					a.highest = b.Runs
+				}
+			}
+			for _, bw := range inn.Bowlers {
+				if bw.PlayerID != playerID {
+					continue
+				}
+				if a == nil {
+					p := players[playerID]
+					a = &playerAgg{player: p, team: teams[p.TeamID], matches: map[string]bool{}, bestRuns: 999}
+				}
+				a.matches[m.MatchID] = true
+				a.bowlInnings++
+				a.ballsBowled += bw.Balls
+				a.runsConceded += bw.Runs
+				a.wickets += bw.Wickets
+				if bw.Wickets > a.bestWkts || (bw.Wickets == a.bestWkts && bw.Runs < a.bestRuns) {
+					a.bestWkts = bw.Wickets
+					a.bestRuns = bw.Runs
+				}
+			}
+		}
+	}
+	if a == nil {
+		return nil
+	}
+	bestBowl := "-"
+	if a.bowlInnings > 0 {
+		bestBowl = fmt.Sprintf("%d/%d", a.bestWkts, a.bestRuns)
+	}
+	entry := model.LeaderboardEntry{
+		PlayerID: playerID,
+		Name:     a.player.Name,
+		NameBn:   a.player.NameBn,
+		PhotoURL: a.player.PhotoSmURL,
+		Team:     a.team,
+		Matches:  len(a.matches),
+		Innings:  a.batInnings,
+		Runs:     a.runs,
+		Balls:    a.balls,
+		Fours:    a.fours,
+		Sixes:    a.sixes,
+		Highest:  a.highest,
+		SR:       formatSR(a.runs, a.balls),
+		Wickets:  a.wickets,
+		Overs:    FormatOvers(a.ballsBowled),
+		Econ:     formatRate(a.runsConceded, a.ballsBowled),
+		BestBowl: bestBowl,
+	}
+	return &entry
+}
+
 func filterCopy(in []model.LeaderboardEntry, fn func(model.LeaderboardEntry) bool) []model.LeaderboardEntry {
 	var out []model.LeaderboardEntry
 	for _, e := range in {

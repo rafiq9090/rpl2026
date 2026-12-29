@@ -26,11 +26,13 @@ type Manager struct {
 	dbPath      string
 	client      *http.Client
 
-	mu        sync.Mutex
-	dirty     bool
-	notifyCh  chan struct{}
-	writerDB  *sql.DB
-	bucketOK  bool
+	mu             sync.Mutex
+	opMu           sync.Mutex // serializes WAL checkpoint + DB read/upload
+	dirty          bool
+	skipAutoBackup bool // set true when cold-boot restore fails transiently to avoid overwriting remote backup
+	notifyCh       chan struct{}
+	writerDB       *sql.DB
+	bucketOK       bool
 }
 
 func NewManager(supabaseURL, serviceKey, dbPath string) *Manager {
@@ -66,36 +68,69 @@ func (m *Manager) RestoreIfExists(ctx context.Context) error {
 	}
 	defer resp.Body.Close()
 
-	if resp.StatusCode == http.StatusNotFound || resp.StatusCode == http.StatusBadRequest {
+	if resp.StatusCode == http.StatusNotFound {
 		log.Println("Supabase backup: no existing backup found yet (will create on first write)")
 		return nil
 	}
+	if resp.StatusCode == http.StatusBadRequest {
+		b, _ := io.ReadAll(io.LimitReader(resp.Body, 512))
+		bodyLower := strings.ToLower(string(b))
+		if strings.Contains(bodyLower, "not_found") || strings.Contains(bodyLower, "object not found") || strings.Contains(bodyLower, "nosuchkey") {
+			log.Println("Supabase backup: no existing backup found yet (will create on first write)")
+			return nil
+		}
+		m.mu.Lock()
+		m.skipAutoBackup = true
+		m.mu.Unlock()
+		return fmt.Errorf("supabase restore status %d: %s", resp.StatusCode, string(b))
+	}
 	if resp.StatusCode != http.StatusOK {
 		b, _ := io.ReadAll(io.LimitReader(resp.Body, 512))
+		m.mu.Lock()
+		m.skipAutoBackup = true
+		m.mu.Unlock()
 		return fmt.Errorf("supabase restore status %d: %s", resp.StatusCode, string(b))
 	}
 
 	data, err := io.ReadAll(resp.Body)
 	if err != nil {
+		m.mu.Lock()
+		m.skipAutoBackup = true
+		m.mu.Unlock()
 		return err
 	}
 	if len(data) < 4096 {
+		m.mu.Lock()
+		m.skipAutoBackup = true
+		m.mu.Unlock()
 		return fmt.Errorf("supabase backup file too small (%d bytes), skipping restore", len(data))
 	}
 
 	if err := os.MkdirAll(filepath.Dir(m.dbPath), 0o755); err != nil {
+		m.mu.Lock()
+		m.skipAutoBackup = true
+		m.mu.Unlock()
 		return err
 	}
 	tmpPath := m.dbPath + ".restore.tmp"
 	if err := os.WriteFile(tmpPath, data, 0o644); err != nil {
+		m.mu.Lock()
+		m.skipAutoBackup = true
+		m.mu.Unlock()
 		return err
 	}
 	// Remove stale WAL/SHM if any before replacing DB file
 	_ = os.Remove(m.dbPath + "-wal")
 	_ = os.Remove(m.dbPath + "-shm")
 	if err := os.Rename(tmpPath, m.dbPath); err != nil {
+		m.mu.Lock()
+		m.skipAutoBackup = true
+		m.mu.Unlock()
 		return err
 	}
+	m.mu.Lock()
+	m.skipAutoBackup = false
+	m.mu.Unlock()
 	log.Printf("Supabase backup: restored %d bytes to %s", len(data), m.dbPath)
 	return nil
 }
@@ -107,8 +142,16 @@ func (m *Manager) Start(ctx context.Context, writerDB *sql.DB) {
 	}
 	m.writerDB = writerDB
 	go func() {
-		// Initial upload if bucket was empty
-		_ = m.BackupNow(ctx)
+		m.mu.Lock()
+		skip := m.skipAutoBackup
+		m.mu.Unlock()
+		if skip {
+			log.Println("Supabase backup: skipping auto-backup because cold-boot restore failed; run manual backup from /admin once verified")
+		} else {
+			if err := m.BackupNow(ctx); err != nil {
+				log.Printf("Supabase initial backup error: %v", err)
+			}
+		}
 		for {
 			select {
 			case <-ctx.Done():
@@ -120,12 +163,29 @@ func (m *Manager) Start(ctx context.Context, writerDB *sql.DB) {
 				case <-ctx.Done():
 					return
 				}
+				if m.isAutoBackupSkipped() {
+					continue
+				}
 				if err := m.BackupNow(context.Background()); err != nil {
 					log.Printf("Supabase backup error: %v", err)
 				}
 			}
 		}
 	}()
+}
+
+// AutoBackupIfAllowed runs a safe final backup on shutdown unless cold-boot restore failed.
+func (m *Manager) AutoBackupIfAllowed(ctx context.Context) error {
+	if !m.Enabled() || m.isAutoBackupSkipped() {
+		return nil
+	}
+	return m.BackupNow(ctx)
+}
+
+func (m *Manager) isAutoBackupSkipped() bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.skipAutoBackup
 }
 
 // NotifyWrite marks the database dirty and schedules an async backup.
@@ -147,6 +207,9 @@ func (m *Manager) BackupNow(ctx context.Context) error {
 	if !m.Enabled() {
 		return nil
 	}
+	m.opMu.Lock()
+	defer m.opMu.Unlock()
+
 	if err := m.ensureBucket(ctx); err != nil {
 		return err
 	}
@@ -156,12 +219,17 @@ func (m *Manager) BackupNow(ctx context.Context) error {
 	m.mu.Unlock()
 
 	if m.writerDB != nil {
-		_, _ = m.writerDB.ExecContext(ctx, "PRAGMA wal_checkpoint(TRUNCATE);")
+		if _, err := m.writerDB.ExecContext(ctx, "PRAGMA wal_checkpoint(TRUNCATE);"); err != nil {
+			log.Printf("Supabase backup: wal_checkpoint warning: %v", err)
+		}
 	}
 
 	data, err := os.ReadFile(m.dbPath)
 	if err != nil {
 		return err
+	}
+	if len(data) < 4096 {
+		return fmt.Errorf("local DB too small (%d bytes), refusing to overwrite backup", len(data))
 	}
 
 	endpoint := fmt.Sprintf("%s/storage/v1/object/%s/%s", m.supabaseURL, bucketName, objectName)
@@ -183,6 +251,10 @@ func (m *Manager) BackupNow(ctx context.Context) error {
 		b, _ := io.ReadAll(io.LimitReader(resp.Body, 512))
 		return fmt.Errorf("supabase upload status %d: %s", resp.StatusCode, string(b))
 	}
+	// Successful explicit/manual backup re-enables automatic backups.
+	m.mu.Lock()
+	m.skipAutoBackup = false
+	m.mu.Unlock()
 	return nil
 }
 
@@ -209,12 +281,21 @@ func (m *Manager) ensureBucket(ctx context.Context) error {
 		return err
 	}
 	defer resp.Body.Close()
-	if resp.StatusCode == http.StatusOK || resp.StatusCode == http.StatusCreated || resp.StatusCode == http.StatusConflict || resp.StatusCode == http.StatusBadRequest {
+	if resp.StatusCode == http.StatusOK || resp.StatusCode == http.StatusCreated || resp.StatusCode == http.StatusConflict {
 		m.mu.Lock()
 		m.bucketOK = true
 		m.mu.Unlock()
 		return nil
 	}
 	b, _ := io.ReadAll(io.LimitReader(resp.Body, 512))
+	if resp.StatusCode == http.StatusBadRequest {
+		lower := strings.ToLower(string(b))
+		if strings.Contains(lower, "already exists") || strings.Contains(lower, "duplicate") {
+			m.mu.Lock()
+			m.bucketOK = true
+			m.mu.Unlock()
+			return nil
+		}
+	}
 	return fmt.Errorf("create bucket status %d: %s", resp.StatusCode, string(b))
 }

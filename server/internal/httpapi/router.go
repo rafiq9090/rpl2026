@@ -10,7 +10,6 @@ import (
 	"fmt"
 	"html"
 	"image"
-	_ "image/gif"
 	_ "image/jpeg"
 	"image/png"
 	"io"
@@ -28,6 +27,7 @@ import (
 	"time"
 
 	"golang.org/x/image/draw"
+	_ "golang.org/x/image/webp"
 
 	"rpl-live-score/internal/auth"
 	"rpl-live-score/internal/backup"
@@ -85,8 +85,7 @@ func (s *Server) Handler() http.Handler {
 			if err != nil {
 				return nil, err
 			}
-			_ = s.hub.PublishMatch(snap)
-			return realtime.BuildMatchSnapshotFrame(snap)
+			return s.hub.CacheMatchSnapshot(snap)
 		})
 	})
 	mux.HandleFunc("GET /api/tournament/stream", func(w http.ResponseWriter, r *http.Request) {
@@ -121,7 +120,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/admin/users", s.wrapREST(s.requireAdmin(s.handleCreateUser)))
 	mux.HandleFunc("GET /api/admin/sponsors", s.wrapREST(s.requireAdmin(s.handleAdminSponsors)))
 	mux.HandleFunc("POST /api/admin/sponsors", s.wrapREST(s.requireAdmin(s.handleCreateSponsor)))
-	mux.HandleFunc("POST /api/admin/sponsors/upload", s.wrapREST(s.requireAdmin(s.handleUploadSponsorImage)))
+	mux.HandleFunc("POST /api/admin/sponsors/upload", s.wrapUpload(s.requireAdmin(s.handleUploadSponsorImage)))
 	mux.HandleFunc("PATCH /api/admin/sponsors/{id}", s.wrapREST(s.requireAdmin(s.handleUpdateSponsor)))
 	mux.HandleFunc("DELETE /api/admin/sponsors/{id}", s.wrapREST(s.requireAdmin(s.handleDeleteSponsor)))
 	mux.HandleFunc("POST /api/admin/backup", s.wrapREST(s.requireAdmin(s.handleManualBackup)))
@@ -149,10 +148,14 @@ func (s *Server) corsMiddleware(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		origin := r.Header.Get("Origin")
 		allowed := strings.TrimSpace(s.cfg.AllowedOrigin)
-		if origin != "" && (allowed == "*" || matchesOrigin(origin, allowed)) {
+		explicitMatch := origin != "" && matchesOrigin(origin, allowed)
+		wildcardAllowed := origin != "" && allowed == "*" && s.cfg.IsDev()
+		if explicitMatch || wildcardAllowed {
 			w.Header().Set("Access-Control-Allow-Origin", origin)
 			w.Header().Set("Vary", "Origin")
-			w.Header().Set("Access-Control-Allow-Credentials", "true")
+			if explicitMatch {
+				w.Header().Set("Access-Control-Allow-Credentials", "true")
+			}
 			w.Header().Set("Access-Control-Allow-Headers", "Content-Type, X-RPL-Requested-With")
 			w.Header().Set("Access-Control-Allow-Methods", "GET, POST, PUT, PATCH, DELETE, OPTIONS")
 		}
@@ -177,9 +180,24 @@ func matchesOrigin(origin, allowedCSV string) bool {
 }
 
 func (s *Server) wrapREST(h http.HandlerFunc) http.HandlerFunc {
-	th := http.TimeoutHandler(h, 10*time.Second, `{"error":"request timeout"}`)
+	return s.wrapWithTimeout(h, 10*time.Second)
+}
+
+func (s *Server) wrapUpload(h http.HandlerFunc) http.HandlerFunc {
+	return s.wrapWithTimeout(h, 45*time.Second)
+}
+
+func (s *Server) wrapWithTimeout(h http.HandlerFunc, timeout time.Duration) http.HandlerFunc {
+	th := http.TimeoutHandler(h, timeout, `{"error":"request timeout"}`)
 	return func(w http.ResponseWriter, r *http.Request) {
 		if r.Method == http.MethodPost || r.Method == http.MethodPut || r.Method == http.MethodPatch || r.Method == http.MethodDelete {
+			if origin := r.Header.Get("Origin"); origin != "" && !s.cfg.IsDev() {
+				allowed := strings.TrimSpace(s.cfg.AllowedOrigin)
+				if allowed != "" && allowed != "*" && !matchesOrigin(origin, allowed) {
+					writeError(w, http.StatusForbidden, "forbidden origin")
+					return
+				}
+			}
 			if r.URL.Path != "/api/auth/login" && r.Header.Get("X-RPL-Requested-With") != "1" {
 				writeError(w, http.StatusForbidden, "missing CSRF header")
 				return
@@ -199,7 +217,7 @@ func (s *Server) securityHeaders(next http.Handler) http.Handler {
 		if !s.cfg.IsDev() {
 			w.Header().Set("Strict-Transport-Security", "max-age=31536000; includeSubDomains")
 		}
-		w.Header().Set("Content-Security-Policy", "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; connect-src 'self'")
+		w.Header().Set("Content-Security-Policy", "default-src 'self'; img-src 'self' data: https:; media-src 'self' https:; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; connect-src 'self'")
 		next.ServeHTTP(w, r)
 	})
 }
@@ -318,10 +336,6 @@ func (s *Server) handleGetPlayer(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 	ip := realtime.ClientIP(r)
-	if !s.loginLim.Allow(ip) {
-		writeError(w, http.StatusTooManyRequests, "too many login attempts, please wait")
-		return
-	}
 	var body struct {
 		Username string `json:"username"`
 		Password string `json:"password"`
@@ -330,11 +344,23 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "invalid request body")
 		return
 	}
+	uname := strings.ToLower(strings.TrimSpace(body.Username))
+	userKey := "u:" + uname
+	ipKey := "ip:" + ip
+	if s.loginLim.IsBlocked(ipKey) || (uname != "" && s.loginLim.IsBlocked(userKey)) {
+		writeError(w, http.StatusTooManyRequests, "too many failed login attempts, please wait")
+		return
+	}
 	u, rawToken, err := s.store.Login(r.Context(), body.Username, body.Password, ip, r.UserAgent())
 	if err != nil {
+		s.loginLim.RecordFailure(ipKey)
+		if uname != "" {
+			s.loginLim.RecordFailure(userKey)
+		}
 		writeError(w, http.StatusUnauthorized, "invalid username or password")
 		return
 	}
+	s.loginLim.Reset(userKey)
 	auth.SetSessionCookie(w, rawToken, s.cfg.IsDev())
 	writeJSON(w, http.StatusOK, map[string]any{"user": u})
 }
@@ -452,7 +478,8 @@ func (s *Server) handleUpdateMatchMeta(w http.ResponseWriter, r *http.Request, u
 }
 
 func (s *Server) handleDeleteMatch(w http.ResponseWriter, r *http.Request, u *auth.User) {
-	if err := s.store.DeleteMatch(r.Context(), r.PathValue("id")); err != nil {
+	id := r.PathValue("id")
+	if err := s.store.DeleteMatch(r.Context(), id); err != nil {
 		if errors.Is(err, store.ErrNotFound) {
 			writeError(w, http.StatusNotFound, "match not found")
 			return
@@ -460,6 +487,7 @@ func (s *Server) handleDeleteMatch(w http.ResponseWriter, r *http.Request, u *au
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
+	s.hub.DeleteMatch(id)
 	s.broadcastTournament(r.Context())
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
 }
@@ -704,7 +732,7 @@ func (s *Server) handleCreateSponsor(w http.ResponseWriter, r *http.Request, u *
 }
 
 func (s *Server) handleUpdateSponsor(w http.ResponseWriter, r *http.Request, u *auth.User) {
-	var in store.SponsorInput
+	var in store.UpdateSponsorInput
 	if err := decodeJSON(w, r, &in); err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
@@ -759,12 +787,11 @@ func (s *Server) handleUploadSponsorImage(w http.ResponseWriter, r *http.Request
 		return
 	}
 	dir := filepath.Join(s.cfg.MediaDir, "sponsors")
-	if err := os.MkdirAll(dir, 0o755); err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
-		return
+	ensureLocalDir := func() error {
+		return os.MkdirAll(dir, 0o755)
 	}
 
-	if mediaType == "IMAGE" {
+	if mediaType == "IMAGE" && ext != ".gif" {
 		place := strings.ToUpper(strings.TrimSpace(r.FormValue("placement")))
 		srcImg, _, decErr := image.Decode(file)
 		if decErr == nil {
@@ -801,6 +828,10 @@ func (s *Server) handleUploadSponsorImage(w http.ResponseWriter, r *http.Request
 				writeJSON(w, http.StatusCreated, map[string]any{"url": cloudURL, "mediaType": "IMAGE"})
 				return
 			}
+			if err := ensureLocalDir(); err != nil {
+				writeError(w, http.StatusInternalServerError, err.Error())
+				return
+			}
 			name := fmt.Sprintf("sp_%d.png", time.Now().UnixNano())
 			if err := os.WriteFile(filepath.Join(dir, name), buf.Bytes(), 0o644); err != nil {
 				writeError(w, http.StatusInternalServerError, err.Error())
@@ -831,6 +862,10 @@ func (s *Server) handleUploadSponsorImage(w http.ResponseWriter, r *http.Request
 		return
 	}
 
+	if err := ensureLocalDir(); err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
 	name := fmt.Sprintf("sp_%d%s", time.Now().UnixNano(), ext)
 	dstPath := filepath.Join(dir, name)
 	dst, err := os.Create(dstPath)
@@ -901,23 +936,33 @@ func uploadToCloudinary(ctx context.Context, rawURL, resourceType, filename stri
 	}
 	req.Header.Set("Content-Type", mw.FormDataContentType())
 
-	resp, err := (&http.Client{Timeout: 30 * time.Second}).Do(req)
+	resp, err := (&http.Client{Timeout: 35 * time.Second}).Do(req)
 	if err != nil {
 		return "", err
 	}
 	defer resp.Body.Close()
 
+	respBody, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+	if err != nil {
+		return "", err
+	}
 	var out struct {
 		SecureURL string `json:"secure_url"`
 		Error     *struct {
 			Message string `json:"message"`
 		} `json:"error"`
 	}
-	if err := json.NewDecoder(resp.Body).Decode(&out); err != nil {
+	if err := json.Unmarshal(respBody, &out); err != nil {
+		if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+			return "", fmt.Errorf("cloudinary HTTP %d", resp.StatusCode)
+		}
 		return "", err
 	}
 	if out.Error != nil && out.Error.Message != "" {
 		return "", errors.New(out.Error.Message)
+	}
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return "", fmt.Errorf("cloudinary HTTP %d", resp.StatusCode)
 	}
 	if out.SecureURL == "" {
 		return "", fmt.Errorf("empty secure_url from cloudinary")
@@ -965,6 +1010,7 @@ func (s *Server) tryServeStatic(w http.ResponseWriter, r *http.Request, relPath 
 		ct = "application/octet-stream"
 	}
 	w.Header().Set("Content-Type", ct)
+	w.Header().Add("Vary", "Accept-Encoding")
 	if strings.HasPrefix(relPath, "assets/") {
 		w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
 	}
@@ -1042,10 +1088,22 @@ func newRateLimiter(limit int, window time.Duration) *rateLimiter {
 	return &rateLimiter{limit: limit, window: window, buckets: map[string]*rateBucket{}}
 }
 
+func (rl *rateLimiter) purgeExpiredLocked(now time.Time) {
+	if len(rl.buckets) <= 256 {
+		return
+	}
+	for k, b := range rl.buckets {
+		if now.After(b.reset) {
+			delete(rl.buckets, k)
+		}
+	}
+}
+
 func (rl *rateLimiter) Allow(key string) bool {
 	rl.mu.Lock()
 	defer rl.mu.Unlock()
 	now := time.Now()
+	rl.purgeExpiredLocked(now)
 	b, ok := rl.buckets[key]
 	if !ok || now.After(b.reset) {
 		rl.buckets[key] = &rateBucket{count: 1, reset: now.Add(rl.window)}
@@ -1056,4 +1114,35 @@ func (rl *rateLimiter) Allow(key string) bool {
 	}
 	b.count++
 	return true
+}
+
+func (rl *rateLimiter) IsBlocked(key string) bool {
+	rl.mu.Lock()
+	defer rl.mu.Unlock()
+	now := time.Now()
+	rl.purgeExpiredLocked(now)
+	b, ok := rl.buckets[key]
+	if !ok || now.After(b.reset) {
+		return false
+	}
+	return b.count >= rl.limit
+}
+
+func (rl *rateLimiter) RecordFailure(key string) {
+	rl.mu.Lock()
+	defer rl.mu.Unlock()
+	now := time.Now()
+	rl.purgeExpiredLocked(now)
+	b, ok := rl.buckets[key]
+	if !ok || now.After(b.reset) {
+		rl.buckets[key] = &rateBucket{count: 1, reset: now.Add(rl.window)}
+		return
+	}
+	b.count++
+}
+
+func (rl *rateLimiter) Reset(key string) {
+	rl.mu.Lock()
+	defer rl.mu.Unlock()
+	delete(rl.buckets, key)
 }

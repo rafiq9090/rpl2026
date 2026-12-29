@@ -91,6 +91,7 @@ type inningsAcc struct {
 	// Current over tracking
 	curOverBalls      int
 	curOverBowlerRuns int
+	curOverTotalRuns  int
 	curOverChips      []model.BallChip
 	curOverWickets    int
 	curOverBowlerID   string
@@ -129,6 +130,7 @@ func ComputeMatchState(cfg model.MatchConfig, events []model.MatchEvent) (model.
 		TeamB:             cfg.TeamB,
 		TeamAXI:           nonNilStrings(cfg.TeamAXI),
 		TeamBXI:           nonNilStrings(cfg.TeamBXI),
+		ResultType:        cfg.ResultType,
 		ResultSummary:     cfg.ResultSummary,
 		WinnerTeamID:      cfg.WinnerTeamID,
 		PotmPlayerID:      cfg.PotmPlayerID,
@@ -161,6 +163,10 @@ func ComputeMatchState(cfg model.MatchConfig, events []model.MatchEvent) (model.
 			snap.NeedsBowler = true
 		}
 		return snap, nil
+	}
+	// Promote UPCOMING/TOSS to LIVE as soon as scoring events exist so innings breaks work cleanly.
+	if snap.Status == "UPCOMING" || snap.Status == "TOSS" {
+		snap.Status = "LIVE"
 	}
 
 	inningsMap := map[int]*inningsAcc{}
@@ -288,13 +294,19 @@ func ComputeMatchState(cfg model.MatchConfig, events []model.MatchEvent) (model.
 			if targetID == "" {
 				targetID = ev.StrikerID
 			}
+			if ev.NextBatterID == "" || ev.NextBatterID == targetID {
+				return snap, invalidf("retired_hurt requires a distinct nextBatterId")
+			}
 			b := getBatter(inn, targetID)
+			if b.status == "OUT" {
+				return snap, invalidf("batter %s is already out", targetID)
+			}
 			b.status = "RETIRED_HURT"
 			b.howOut = "retired hurt"
-			if ev.NextBatterID == "" {
-				return snap, invalidf("retired_hurt requires nextBatterId")
-			}
 			nb := getBatter(inn, ev.NextBatterID)
+			if nb.status == "OUT" {
+				return snap, invalidf("next batter %s is already out", ev.NextBatterID)
+			}
 			nb.status = "NOT_OUT"
 			nb.howOut = "not out"
 			if targetID == inn.strikerID {
@@ -321,7 +333,14 @@ func ComputeMatchState(cfg model.MatchConfig, events []model.MatchEvent) (model.
 			}
 			b.status = "NOT_OUT"
 			b.howOut = "not out"
-			if ev.NextBatterEnd == "non_striker" {
+			// Prefer a vacant/non-active end before overwriting an active batter.
+			strBusy := inn.strikerID != "" && inn.batters[inn.strikerID] != nil && inn.batters[inn.strikerID].status == "NOT_OUT"
+			nsBusy := inn.nonStrikerID != "" && inn.batters[inn.nonStrikerID] != nil && inn.batters[inn.nonStrikerID].status == "NOT_OUT"
+			if !strBusy {
+				inn.strikerID = retID
+			} else if !nsBusy {
+				inn.nonStrikerID = retID
+			} else if ev.NextBatterEnd == "non_striker" {
 				inn.nonStrikerID = retID
 			} else {
 				inn.strikerID = retID
@@ -338,6 +357,7 @@ func ComputeMatchState(cfg model.MatchConfig, events []model.MatchEvent) (model.
 				pts = 5
 			}
 			inn.runs += pts
+			inn.curOverTotalRuns += pts
 			inn.extras.Penalty += pts
 			inn.extras.Total += pts
 			allCommentary = append(allCommentary, model.CommentaryEntry{
@@ -396,6 +416,12 @@ func ComputeMatchState(cfg model.MatchConfig, events []model.MatchEvent) (model.
 			if strikerID == "" || nonStrikerID == "" || bowlerID == "" {
 				return snap, invalidf("ball event requires striker, nonStriker, and bowler")
 			}
+			if strikerID == nonStrikerID {
+				return snap, invalidf("striker and non-striker must be distinct batters")
+			}
+			if ev.RunsOffBat < 0 || ev.PenaltyRuns < 0 || ev.ByeRuns < 0 {
+				return snap, invalidf("runs cannot be negative")
+			}
 			if inn.curOverBalls == 0 && inn.lastCompletedOverBowlerID != "" && bowlerID == inn.lastCompletedOverBowlerID {
 				return snap, invalidf("bowler %s cannot bowl consecutive overs", bowlerID)
 			}
@@ -433,6 +459,7 @@ func ComputeMatchState(cfg model.MatchConfig, events []model.MatchEvent) (model.
 			inn.runs += totalBallRuns
 			bw.runs += bowlerRuns
 			inn.curOverBowlerRuns += bowlerRuns
+			inn.curOverTotalRuns += totalBallRuns
 			inn.partRuns += totalBallRuns
 
 			if ev.RunsOffBat > 0 {
@@ -607,21 +634,16 @@ func ComputeMatchState(cfg model.MatchConfig, events []model.MatchEvent) (model.
 
 			// End of over check
 			if isLegal && inn.curOverBalls == 6 {
-				overRunsTotal := 0
-				for _, c := range inn.curOverChips {
-					_ = c
-				}
 				// Maiden check: 6 legal balls and 0 runs charged to bowler
 				if inn.curOverBowlerRuns == 0 && len(inn.curOverChips) == 6 {
 					bw.maidens++
 				}
-				overRunsTotal = sumOverChips(inn.curOverChips)
 				inn.oversGrid = append(inn.oversGrid, model.OverSummary{
 					Innings:     inn.number,
 					OverNumber:  inn.balls / 6,
 					BowlerID:    bowlerID,
 					BowlerName:  playerName(cfg, bowlerID),
-					RunsInOver:  overRunsTotal,
+					RunsInOver:  inn.curOverTotalRuns,
 					Wickets:     inn.curOverWickets,
 					IsCompleted: true,
 					Balls:       append([]model.BallChip(nil), inn.curOverChips...),
@@ -629,6 +651,7 @@ func ComputeMatchState(cfg model.MatchConfig, events []model.MatchEvent) (model.
 				inn.lastCompletedOverBowlerID = bowlerID
 				inn.curOverBalls = 0
 				inn.curOverBowlerRuns = 0
+				inn.curOverTotalRuns = 0
 				inn.curOverWickets = 0
 				inn.curOverChips = nil
 				// End-of-over strike swap
@@ -665,7 +688,7 @@ func ComputeMatchState(cfg model.MatchConfig, events []model.MatchEvent) (model.
 				OverNumber:  (inn.balls / 6) + 1,
 				BowlerID:    inn.curOverBowlerID,
 				BowlerName:  playerName(cfg, inn.curOverBowlerID),
-				RunsInOver:  sumOverChips(inn.curOverChips),
+				RunsInOver:  inn.curOverTotalRuns,
 				Wickets:     inn.curOverWickets,
 				IsCompleted: false,
 				Balls:       append([]model.BallChip(nil), inn.curOverChips...),
@@ -751,19 +774,30 @@ func ComputeMatchState(cfg model.MatchConfig, events []model.MatchEvent) (model.
 			}
 		}
 
-		// Derive automatic match result when Innings 2 completes
-		if activeInn.number == 2 && activeInn.completed {
+		// Derive automatic match result when Innings 2 or an even Super Over completes
+		if activeInn.number >= 2 && activeInn.number%2 == 0 && activeInn.completed && activeInn.target > 0 {
+			suffix := ""
+			if activeInn.isSuperOver {
+				suffix = " (Super Over)"
+			}
 			if activeInn.runs >= activeInn.target {
 				wktsLeft := maxWicketsForInnings(activeInn) - activeInn.wickets
 				snap.WinnerTeamID = activeInn.battingTeamID
-				snap.ResultSummary = fmt.Sprintf("%s won by %d wickets", snap.BattingTeam.Name, wktsLeft)
+				snap.ResultType = "WIN"
+				snap.ResultSummary = fmt.Sprintf("%s won by %d wickets%s", snap.BattingTeam.Name, wktsLeft, suffix)
 				snap.Status = "COMPLETED"
 			} else if activeInn.runs == activeInn.target-1 {
-				snap.ResultSummary = "Match Tied"
+				snap.ResultType = "TIE"
+				if activeInn.isSuperOver {
+					snap.ResultSummary = "Super Over Tied"
+				} else {
+					snap.ResultSummary = "Match Tied"
+				}
 			} else {
 				margin := (activeInn.target - 1) - activeInn.runs
 				snap.WinnerTeamID = activeInn.bowlingTeamID
-				snap.ResultSummary = fmt.Sprintf("%s won by %d runs", snap.BowlingTeam.Name, margin)
+				snap.ResultType = "WIN"
+				snap.ResultSummary = fmt.Sprintf("%s won by %d runs%s", snap.BowlingTeam.Name, margin, suffix)
 				snap.Status = "COMPLETED"
 			}
 		} else if activeInn.number == 1 && activeInn.completed && snap.Status == "LIVE" {
@@ -936,13 +970,29 @@ func buildCommentary(cfg model.MatchConfig, overLabel, strikerID, bowlerID strin
 	outcome := "no run"
 	if ev.IsWicket {
 		outcome = fmt.Sprintf("OUT! (%s)", ev.WicketType)
+		extraTotal := ev.RunsOffBat + ev.PenaltyRuns + ev.ByeRuns
+		if ev.PenaltyType == "wd" {
+			outcome = fmt.Sprintf("Wide (+%d), OUT! (%s)", ev.PenaltyRuns, ev.WicketType)
+		} else if ev.PenaltyType == "nb" {
+			outcome = fmt.Sprintf("No ball (+%d), OUT! (%s)", extraTotal, ev.WicketType)
+		} else if extraTotal > 0 {
+			outcome = fmt.Sprintf("%d run(s), OUT! (%s)", extraTotal, ev.WicketType)
+		}
 	} else if ev.PenaltyType == "wd" {
-		outcome = fmt.Sprintf("Wide (%d run)", ev.PenaltyRuns)
+		unit := "runs"
+		if ev.PenaltyRuns == 1 {
+			unit = "run"
+		}
+		outcome = fmt.Sprintf("Wide (%d %s)", ev.PenaltyRuns, unit)
 	} else if ev.PenaltyType == "nb" {
 		if ev.RunsOffBat == 6 {
 			outcome = "No ball, SIX!"
 		} else if ev.RunsOffBat == 4 {
 			outcome = "No ball, FOUR!"
+		} else if ev.RunsOffBat > 0 {
+			outcome = fmt.Sprintf("No ball, %d runs", ev.RunsOffBat)
+		} else if ev.ByeRuns > 0 {
+			outcome = fmt.Sprintf("No ball, %d %s", ev.ByeRuns, ev.ByeType)
 		} else {
 			outcome = "No ball!"
 		}
@@ -969,52 +1019,19 @@ func buildFlash(seq int64, ev model.MatchEvent, strBat *batterAcc) model.FlashEv
 	if ev.IsWicket {
 		return model.FlashEvent{Seq: seq, Type: "WICKET", Label: "WICKET!"}
 	}
-	if ev.RunsOffBat == 6 {
-		return model.FlashEvent{Seq: seq, Type: "SIX", Label: "SIX!"}
-	}
-	if ev.RunsOffBat == 4 {
-		return model.FlashEvent{Seq: seq, Type: "FOUR", Label: "FOUR!"}
-	}
 	if strBat != nil && strBat.runs >= 100 && strBat.runs-ev.RunsOffBat < 100 {
 		return model.FlashEvent{Seq: seq, Type: "HUNDRED", Label: "100!"}
 	}
 	if strBat != nil && strBat.runs >= 50 && strBat.runs-ev.RunsOffBat < 50 {
 		return model.FlashEvent{Seq: seq, Type: "FIFTY", Label: "50!"}
 	}
-	return model.FlashEvent{Seq: seq, Type: "NONE"}
-}
-
-func sumOverChips(chips []model.BallChip) int {
-	total := 0
-	for _, c := range chips {
-		switch c.Kind {
-		case "four":
-			total += 4
-		case "six":
-			total += 6
-		case "run":
-			var r int
-			_, _ = fmt.Sscanf(c.Chip, "%d", &r)
-			total += r
-		case "extra":
-			if c.Chip == "wd" || c.Chip == "nb" {
-				total += 1
-			} else {
-				var r int
-				if n, _ := fmt.Sscanf(c.Chip, "%d", &r); n == 1 {
-					total += r
-					if strings.Contains(c.Chip, "+nb") {
-						total += 1
-					}
-				}
-			}
-		case "wicket":
-			if strings.Contains(c.Chip, "+wd") || strings.Contains(c.Chip, "+nb") {
-				total += 1
-			}
-		}
+	if ev.RunsOffBat == 6 {
+		return model.FlashEvent{Seq: seq, Type: "SIX", Label: "SIX!"}
 	}
-	return total
+	if ev.RunsOffBat == 4 {
+		return model.FlashEvent{Seq: seq, Type: "FOUR", Label: "FOUR!"}
+	}
+	return model.FlashEvent{Seq: seq, Type: "NONE"}
 }
 
 func buildInningsCard(cfg model.MatchConfig, inn *inningsAcc) model.InningsCard {

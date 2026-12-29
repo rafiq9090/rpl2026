@@ -107,6 +107,28 @@ func (h *Hub) GetCachedSnapshot(matchID string) (model.MatchLiveSnapshot, bool) 
 	return s, ok
 }
 
+// CacheMatchSnapshot stores a snapshot and serialized frame in RAM without pushing to subscribers.
+func (h *Hub) CacheMatchSnapshot(snap model.MatchLiveSnapshot) ([]byte, error) {
+	frame, err := buildSSEFrame("match_state", fmt.Sprintf("%d", snap.Revision), snap)
+	if err != nil {
+		return nil, err
+	}
+	h.mu.Lock()
+	h.matchSnapshots[snap.MatchID] = snap
+	h.matchFrames[snap.MatchID] = frame
+	h.mu.Unlock()
+	return frame, nil
+}
+
+// DeleteMatch evicts a deleted match from RAM caches and drops its subscriber map.
+func (h *Hub) DeleteMatch(matchID string) {
+	h.mu.Lock()
+	delete(h.matchSnapshots, matchID)
+	delete(h.matchFrames, matchID)
+	delete(h.matchSubs, matchID)
+	h.mu.Unlock()
+}
+
 // PublishTournament marshals a tournament-wide event (ticker | standings | leaderboards) once.
 func (h *Hub) PublishTournament(eventName string, payload any) error {
 	frame, err := buildSSEFrame(eventName, "", payload)

@@ -50,7 +50,7 @@ func ComputeStandings(seasonID string, teams []model.TeamSummary, matches []mode
 		ra.Played++
 		rb.Played++
 
-		if m.Status == "ABANDONED" || m.ResultSummary == "No Result" {
+		if m.Status == "ABANDONED" || m.ResultType == "NO_RESULT" || m.ResultSummary == "No Result" {
 			ra.NoResult++
 			rb.NoResult++
 			ra.Points++
@@ -60,7 +60,7 @@ func ComputeStandings(seasonID string, teams []model.TeamSummary, matches []mode
 			continue
 		}
 
-		if m.WinnerTeamID == "" && m.ResultSummary == "Match Tied" {
+		if m.WinnerTeamID == "" && (m.ResultType == "TIE" || m.ResultSummary == "Match Tied") {
 			ra.Tied++
 			rb.Tied++
 			ra.Points++

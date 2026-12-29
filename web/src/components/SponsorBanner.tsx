@@ -13,6 +13,16 @@ function isVideoAd(sp: Sponsor): boolean {
   return u.endsWith('.mp4') || u.endsWith('.webm');
 }
 
+function safeHttpUrl(raw?: string): string {
+  if (!raw) return '';
+  try {
+    const parsed = new URL(raw.trim());
+    return parsed.protocol === 'http:' || parsed.protocol === 'https:' ? parsed.toString() : '';
+  } catch {
+    return '';
+  }
+}
+
 function VideoAdCard({
   sp,
   hasMultiple,
@@ -23,7 +33,8 @@ function VideoAdCard({
   onVideoEnded: () => void;
 }) {
   const [muted, setMuted] = useState(true);
-  const hasFooter = Boolean(sp.name || sp.tagline || sp.linkUrl);
+  const safeLink = safeHttpUrl(sp.linkUrl);
+  const hasFooter = Boolean(sp.name || sp.tagline || safeLink);
 
   return (
     <div className="overflow-hidden rounded-xl border border-slate-200 bg-white shadow-xs">
@@ -61,9 +72,9 @@ function VideoAdCard({
             {sp.name && <div className="text-sm font-extrabold text-slate-900">{sp.name}</div>}
             {sp.tagline && <div className="text-xs text-slate-600">{sp.tagline}</div>}
           </div>
-          {sp.linkUrl && (
+          {safeLink && (
             <a
-              href={sp.linkUrl}
+              href={safeLink}
               target="_blank"
               rel="noopener noreferrer"
               className="rounded-lg bg-[#009270] px-3 py-1.5 text-xs font-bold text-white hover:bg-[#007a5e]"
@@ -101,6 +112,7 @@ export function SponsorBanner({ sponsors, placement }: Props) {
 
   if (!current) return null;
 
+  const safeLink = safeHttpUrl(current.linkUrl);
   const nextSlide = () => setIdx((i) => (i + 1) % visible.length);
 
   const renderDots = () =>
@@ -149,7 +161,7 @@ export function SponsorBanner({ sponsors, placement }: Props) {
               {current.name && <span className="text-sm font-extrabold text-slate-900">{current.name}</span>}
               {current.tagline && <span className="text-xs text-slate-600">{current.tagline}</span>}
             </div>
-            {current.linkUrl && (
+            {safeLink && (
               <span className="rounded-lg bg-[#009270] px-3 py-1 text-xs font-bold text-white">Visit →</span>
             )}
           </div>
@@ -159,8 +171,8 @@ export function SponsorBanner({ sponsors, placement }: Props) {
 
     return (
       <section onMouseEnter={() => setPaused(true)} onMouseLeave={() => setPaused(false)}>
-        {current.linkUrl ? (
-          <a href={current.linkUrl} target="_blank" rel="noopener noreferrer" className="block">
+        {safeLink ? (
+          <a href={safeLink} target="_blank" rel="noopener noreferrer" className="block">
             {card}
           </a>
         ) : (
@@ -182,14 +194,14 @@ export function SponsorBanner({ sponsors, placement }: Props) {
         </div>
         {current.tagline && <p className="mt-0.5 text-xs text-slate-600">{current.tagline}</p>}
       </div>
-      {current.linkUrl && <span className="rounded-lg bg-[#009270] px-3 py-1.5 text-xs font-bold text-white">Visit →</span>}
+      {safeLink && <span className="rounded-lg bg-[#009270] px-3 py-1.5 text-xs font-bold text-white">Visit →</span>}
     </div>
   );
 
   return (
     <section onMouseEnter={() => setPaused(true)} onMouseLeave={() => setPaused(false)}>
-      {current.linkUrl ? (
-        <a href={current.linkUrl} target="_blank" rel="noopener noreferrer" className="block">
+      {safeLink ? (
+        <a href={safeLink} target="_blank" rel="noopener noreferrer" className="block">
           {textCard}
         </a>
       ) : (

@@ -253,6 +253,7 @@ type MatchLiveSnapshot struct {
 	OversLimit                int               `json:"oversLimit"`
 	MaxOversPerBowler         int               `json:"maxOversPerBowler"`
 	TossSummary               string            `json:"tossSummary"`
+	ResultType                string            `json:"resultType,omitempty"`
 	ResultSummary             string            `json:"resultSummary"`
 	WinnerTeamID              string            `json:"winnerTeamId,omitempty"`
 	PotmPlayerID              string            `json:"potmPlayerId,omitempty"`

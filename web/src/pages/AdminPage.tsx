@@ -21,6 +21,16 @@ export default function AdminPage() {
   const [teams, setTeams] = useState<TeamSummary[]>([]);
   const [matches, setMatches] = useState<TickerItem[]>([]);
   const [msg, setMsg] = useState('');
+  const [msgIsError, setMsgIsError] = useState(false);
+
+  const showSuccess = (text: string) => {
+    setMsgIsError(false);
+    setMsg(text);
+  };
+  const showError = (err: unknown, fallback: string) => {
+    setMsgIsError(true);
+    setMsg(err instanceof Error ? err.message : fallback);
+  };
 
   // Create Match form
   const [teamAId, setTeamAId] = useState('');
@@ -124,11 +134,11 @@ export default function AdminPage() {
           scheduledAt: scheduledEpoch(),
         }),
       });
-      setMsg(`Match #${snap.matchNumber} created!`);
+      showSuccess(`Match #${snap.matchNumber} created!`);
       refreshData();
       openSetup(snap.matchId);
     } catch (err: unknown) {
-      setMsg(err instanceof Error ? err.message : 'Failed');
+      showError(err, 'Failed');
     }
   };
 
@@ -139,10 +149,10 @@ export default function AdminPage() {
         method: 'POST',
         body: JSON.stringify({ formatType, oversLimit, maxOversPerBowler: maxBowler, venue, startTime: scheduledEpoch() }),
       });
-      setMsg(`Generated ${res.created} fixtures!`);
+      showSuccess(`Generated ${res.created} fixtures!`);
       refreshData();
     } catch (err: unknown) {
-      setMsg(err instanceof Error ? err.message : 'Failed');
+      showError(err, 'Failed');
     }
   };
 
@@ -153,59 +163,75 @@ export default function AdminPage() {
         method: 'POST',
         body: JSON.stringify({ oversLimit, maxOversPerBowler: maxBowler, venue, startTime: scheduledEpoch() }),
       });
-      setMsg(`Generated ${res.created} Semi-Final fixtures!`);
+      showSuccess(`Generated ${res.created} Semi-Final fixtures!`);
       refreshData();
     } catch (err: unknown) {
-      setMsg(err instanceof Error ? err.message : 'Failed');
+      showError(err, 'Failed');
     }
   };
 
   const handleDeleteMatch = async (m: TickerItem) => {
     if (!confirm(`Delete Match #${m.matchNumber} (${m.teamA.shortName} vs ${m.teamB.shortName})?`)) return;
-    await apiFetch(`/api/admin/matches/${m.matchId}`, { method: 'DELETE' });
-    setMsg(`Deleted Match #${m.matchNumber}`);
-    refreshData();
+    try {
+      await apiFetch(`/api/admin/matches/${m.matchId}`, { method: 'DELETE' });
+      showSuccess(`Deleted Match #${m.matchNumber}`);
+      refreshData();
+    } catch (err: unknown) {
+      showError(err, 'Failed to delete match');
+    }
   };
 
   const saveReschedule = async () => {
     if (!editMatch) return;
-    const epoch = Math.floor(new Date(editTimeStr).getTime() / 1000);
-    await apiFetch(`/api/admin/matches/${editMatch.matchId}`, {
-      method: 'PATCH',
-      body: JSON.stringify({ scheduledAt: epoch, venue: editVenue }),
-    });
-    setMsg(`Match #${editMatch.matchNumber} updated`);
-    setEditMatch(null);
-    refreshData();
+    try {
+      const epoch = Math.floor(new Date(editTimeStr).getTime() / 1000);
+      await apiFetch(`/api/admin/matches/${editMatch.matchId}`, {
+        method: 'PATCH',
+        body: JSON.stringify({ scheduledAt: epoch, venue: editVenue }),
+      });
+      showSuccess(`Match #${editMatch.matchNumber} updated`);
+      setEditMatch(null);
+      refreshData();
+    } catch (err: unknown) {
+      showError(err, 'Failed to reschedule match');
+    }
   };
 
   const openCompleteModal = async (matchId: string) => {
-    const snap = await apiFetch<MatchLiveSnapshot>(`/api/matches/${matchId}`);
-    const [ta, tb] = await Promise.all([
-      apiFetch<{ players: PlayerInfo[] }>(`/api/teams/${snap.teamA.id}`),
-      apiFetch<{ players: PlayerInfo[] }>(`/api/teams/${snap.teamB.id}`),
-    ]);
-    setCompleteMatch(snap);
-    setCompletePlayers([...(ta.players || []), ...(tb.players || [])]);
-    setPotmId(snap.potmPlayerId || '');
-    setCompleteStatus(snap.status === 'ABANDONED' ? 'ABANDONED' : 'COMPLETED');
-    setCompleteSummary(snap.resultSummary || '');
+    try {
+      const snap = await apiFetch<MatchLiveSnapshot>(`/api/matches/${matchId}`);
+      const [ta, tb] = await Promise.all([
+        apiFetch<{ players: PlayerInfo[] }>(`/api/teams/${snap.teamA.id}`),
+        apiFetch<{ players: PlayerInfo[] }>(`/api/teams/${snap.teamB.id}`),
+      ]);
+      setCompleteMatch(snap);
+      setCompletePlayers([...(ta.players || []), ...(tb.players || [])]);
+      setPotmId(snap.potmPlayerId || '');
+      setCompleteStatus(snap.status === 'ABANDONED' ? 'ABANDONED' : 'COMPLETED');
+      setCompleteSummary(snap.resultSummary || '');
+    } catch (err: unknown) {
+      showError(err, 'Failed to load match details');
+    }
   };
 
   const saveCompleteMatch = async () => {
     if (!completeMatch) return;
-    await apiFetch(`/api/admin/matches/${completeMatch.matchId}/complete`, {
-      method: 'POST',
-      body: JSON.stringify({
-        status: completeStatus,
-        winnerTeamId: completeMatch.winnerTeamId || '',
-        resultSummary: completeStatus === 'ABANDONED' && !completeSummary ? 'Match Abandoned (No Result)' : completeSummary,
-        potmPlayerId: potmId,
-      }),
-    });
-    setMsg(`Match #${completeMatch.matchNumber} finalized`);
-    setCompleteMatch(null);
-    refreshData();
+    try {
+      await apiFetch(`/api/admin/matches/${completeMatch.matchId}/complete`, {
+        method: 'POST',
+        body: JSON.stringify({
+          status: completeStatus,
+          winnerTeamId: completeMatch.winnerTeamId || '',
+          resultSummary: completeStatus === 'ABANDONED' && !completeSummary ? 'Match Abandoned (No Result)' : completeSummary,
+          potmPlayerId: potmId,
+        }),
+      });
+      showSuccess(`Match #${completeMatch.matchNumber} finalized`);
+      setCompleteMatch(null);
+      refreshData();
+    } catch (err: unknown) {
+      showError(err, 'Failed to finalize match');
+    }
   };
 
   const handleUploadSponsorImg = async (file: File) => {
@@ -229,7 +255,7 @@ export default function AdminPage() {
         setSpMediaType('IMAGE');
       }
     } catch (err: unknown) {
-      setMsg(err instanceof Error ? err.message : 'Upload failed');
+      showError(err, 'Upload failed');
     } finally {
       setSpUploading(false);
     }
@@ -237,82 +263,111 @@ export default function AdminPage() {
 
   const handleCreateSponsor = async () => {
     if (!spName.trim() && !spImageUrl.trim()) return;
-    await apiFetch('/api/admin/sponsors', {
-      method: 'POST',
-      body: JSON.stringify({
-        name: spName,
-        tagline: spTagline,
-        mediaType: spMediaType,
-        imageUrl: spImageUrl,
-        posterUrl: spPosterUrl,
-        linkUrl: spLink,
-        placement: spPlacement,
-        isActive: true,
-      }),
-    });
-    setSpName('');
-    setSpTagline('');
-    setSpLink('');
-    setSpImageUrl('');
-    setSpPosterUrl('');
-    setMsg('Sponsor ad added & live!');
-    refreshData();
+    try {
+      await apiFetch('/api/admin/sponsors', {
+        method: 'POST',
+        body: JSON.stringify({
+          name: spName,
+          tagline: spTagline,
+          mediaType: spMediaType,
+          imageUrl: spImageUrl,
+          posterUrl: spPosterUrl,
+          linkUrl: spLink,
+          placement: spPlacement,
+          isActive: true,
+        }),
+      });
+      setSpName('');
+      setSpTagline('');
+      setSpLink('');
+      setSpImageUrl('');
+      setSpPosterUrl('');
+      showSuccess('Sponsor ad added & live!');
+      refreshData();
+    } catch (err: unknown) {
+      showError(err, 'Failed to add sponsor ad');
+    }
   };
 
   const handleToggleSponsor = async (sp: Sponsor) => {
-    await apiFetch(`/api/admin/sponsors/${sp.id}`, {
-      method: 'PATCH',
-      body: JSON.stringify({ isActive: !sp.isActive }),
-    });
-    refreshData();
+    try {
+      await apiFetch(`/api/admin/sponsors/${sp.id}`, {
+        method: 'PATCH',
+        body: JSON.stringify({ isActive: !sp.isActive }),
+      });
+      refreshData();
+    } catch (err: unknown) {
+      showError(err, 'Failed to toggle sponsor');
+    }
   };
 
   const handleDeleteSponsor = async (id: string) => {
-    await apiFetch(`/api/admin/sponsors/${id}`, { method: 'DELETE' });
-    refreshData();
+    try {
+      await apiFetch(`/api/admin/sponsors/${id}`, { method: 'DELETE' });
+      showSuccess('Sponsor ad deleted');
+      refreshData();
+    } catch (err: unknown) {
+      showError(err, 'Failed to delete sponsor');
+    }
   };
 
   const handleChangeSponsorPlacement = async (sp: Sponsor, placement: Sponsor['placement']) => {
-    await apiFetch(`/api/admin/sponsors/${sp.id}`, {
-      method: 'PATCH',
-      body: JSON.stringify({ placement }),
-    });
-    refreshData();
+    try {
+      await apiFetch(`/api/admin/sponsors/${sp.id}`, {
+        method: 'PATCH',
+        body: JSON.stringify({ placement }),
+      });
+      refreshData();
+    } catch (err: unknown) {
+      showError(err, 'Failed to update sponsor placement');
+    }
   };
 
   const handleMoveSponsorOrder = async (sp: Sponsor, delta: number) => {
-    await apiFetch(`/api/admin/sponsors/${sp.id}`, {
-      method: 'PATCH',
-      body: JSON.stringify({ sortOrder: Math.max(0, (sp.sortOrder || 0) + delta) }),
-    });
-    refreshData();
+    try {
+      await apiFetch(`/api/admin/sponsors/${sp.id}`, {
+        method: 'PATCH',
+        body: JSON.stringify({ sortOrder: Math.max(0, (sp.sortOrder || 0) + delta) }),
+      });
+      refreshData();
+    } catch (err: unknown) {
+      showError(err, 'Failed to reorder sponsor');
+    }
   };
 
   const handleToggleGroupSponsors = async (items: Sponsor[], activate: boolean) => {
-    await Promise.all(
-      items.map((sp) =>
-        apiFetch(`/api/admin/sponsors/${sp.id}`, {
-          method: 'PATCH',
-          body: JSON.stringify({ isActive: activate }),
-        }),
-      ),
-    );
-    refreshData();
+    try {
+      await Promise.all(
+        items.map((sp) =>
+          apiFetch(`/api/admin/sponsors/${sp.id}`, {
+            method: 'PATCH',
+            body: JSON.stringify({ isActive: activate }),
+          }),
+        ),
+      );
+      refreshData();
+    } catch (err: unknown) {
+      showError(err, 'Failed to update sponsor group');
+    }
   };
 
   const openSetup = async (matchId: string) => {
-    const snap = await apiFetch<MatchLiveSnapshot>(`/api/matches/${matchId}`);
-    const [ta, tb] = await Promise.all([
-      apiFetch<{ players: PlayerInfo[] }>(`/api/teams/${snap.teamA.id}`),
-      apiFetch<{ players: PlayerInfo[] }>(`/api/teams/${snap.teamB.id}`),
-    ]);
-    setSetupMatch(snap);
-    setSquadA(ta.players || []);
-    setSquadB(tb.players || []);
-    setXiA(snap.teamAXi?.length ? snap.teamAXi : (ta.players || []).slice(0, 11).map((p) => p.id));
-    setXiB(snap.teamBXi?.length ? snap.teamBXi : (tb.players || []).slice(0, 11).map((p) => p.id));
-    setTossWinner(snap.teamA.id);
-    setTossDecision('BAT');
+    try {
+      const snap = await apiFetch<MatchLiveSnapshot>(`/api/matches/${matchId}`);
+      const [ta, tb] = await Promise.all([
+        apiFetch<{ players: PlayerInfo[] }>(`/api/teams/${snap.teamA.id}`),
+        apiFetch<{ players: PlayerInfo[] }>(`/api/teams/${snap.teamB.id}`),
+      ]);
+      setSetupMatch(snap);
+      setSquadA(ta.players || []);
+      setSquadB(tb.players || []);
+      setXiA(snap.teamAXi?.length ? snap.teamAXi : (ta.players || []).slice(0, 11).map((p) => p.id));
+      setXiB(snap.teamBXi?.length ? snap.teamBXi : (tb.players || []).slice(0, 11).map((p) => p.id));
+      setTossWinner(snap.teamA.id);
+      setTossDecision('BAT');
+    } catch (err: unknown) {
+      showError(err, 'Failed to open match setup');
+    }
   };
 
   const toggleXI = (list: string[], setList: (v: string[]) => void, id: string) => {
@@ -325,18 +380,22 @@ export default function AdminPage() {
 
   const saveSetup = async () => {
     if (!setupMatch) return;
-    await apiFetch(`/api/admin/matches/${setupMatch.matchId}/setup`, {
-      method: 'PUT',
-      body: JSON.stringify({
-        teamAXi: xiA,
-        teamBXi: xiB,
-        tossWinnerId: tossWinner,
-        tossDecision,
-        status: 'LIVE',
-      }),
-    });
-    setMsg(`Match #${setupMatch.matchNumber} XI & Toss saved — ready for scoring!`);
-    refreshData();
+    try {
+      await apiFetch(`/api/admin/matches/${setupMatch.matchId}/setup`, {
+        method: 'PUT',
+        body: JSON.stringify({
+          teamAXi: xiA,
+          teamBXi: xiB,
+          tossWinnerId: tossWinner,
+          tossDecision,
+          status: 'LIVE',
+        }),
+      });
+      showSuccess(`Match #${setupMatch.matchNumber} XI & Toss saved — ready for scoring!`);
+      refreshData();
+    } catch (err: unknown) {
+      showError(err, 'Failed to save Playing XI & Toss');
+    }
   };
 
   if (!authChecked) {
@@ -409,7 +468,17 @@ export default function AdminPage() {
           </button>
         </div>
 
-        {msg && <div className="rounded-lg border border-emerald-200 bg-emerald-50 p-3 text-sm font-semibold text-emerald-800">{msg}</div>}
+        {msg && (
+          <div
+            className={`rounded-lg border p-3 text-sm font-semibold ${
+              msgIsError
+                ? 'border-red-200 bg-red-50 text-red-800'
+                : 'border-emerald-200 bg-emerald-50 text-emerald-800'
+            }`}
+          >
+            {msg}
+          </div>
+        )}
 
         {activeTab === 'matches' && user.role === 'ADMIN' && (
           <div className="grid gap-4 lg:grid-cols-2">

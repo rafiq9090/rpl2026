@@ -407,3 +407,91 @@ func TestSuperOverExclusion(t *testing.T) {
 		t.Fatalf("Super Over wickets leaked into Purple Cap: got %d, want 2", lb.MostWickets[0].Wickets)
 	}
 }
+
+// 14. Auto-promote UPCOMING -> LIVE and accurate over totals with penalty_runs & W+nb.
+func TestUpcomingPromotionAndOverTotalRuns(t *testing.T) {
+	cfg := baseTestConfig()
+	cfg.Status = "UPCOMING"
+	events := []model.MatchEvent{
+		{ID: "o1", Seq: 1, Kind: "openers_set", Innings: 1, StrikerID: "a1", NonStrikerID: "a2", BowlerID: "b1"},
+		{ID: "p1", Seq: 2, Kind: "penalty_runs", Innings: 1, PenaltyRuns: 5},
+		{ID: "w1", Seq: 3, Kind: "ball", Innings: 1, PenaltyType: "nb", PenaltyRuns: 1, RunsOffBat: 2, IsWicket: true, WicketType: "run_out", DismissedPlayerID: "a2", NextBatterID: "a3", NextBatterEnd: "non_striker"},
+		{ID: "e1", Seq: 4, Kind: "innings_end", Innings: 1},
+	}
+	snap, err := ComputeMatchState(cfg, events)
+	if err != nil {
+		t.Fatalf("unexpected err: %v", err)
+	}
+	if snap.Status != "INNINGS_BREAK" {
+		t.Fatalf("expected UPCOMING -> INNINGS_BREAK, got %s", snap.Status)
+	}
+	if len(snap.OversGrid) != 1 || snap.OversGrid[0].RunsInOver != 8 {
+		t.Fatalf("expected over runs=8 (5 penalty + 1 nb + 2 bat), got %+v", snap.OversGrid)
+	}
+}
+
+// 15. Milestone flash takes precedence over boundary, and ComputePlayerStats works outside Top 10.
+func TestMilestoneFlashAndPlayerStats(t *testing.T) {
+	cfg := baseTestConfig()
+	events := []model.MatchEvent{
+		{ID: "o1", Seq: 1, Kind: "openers_set", Innings: 1, StrikerID: "a1", NonStrikerID: "a2", BowlerID: "b1"},
+	}
+	for i := 0; i < 6; i++ {
+		events = append(events, ball(int64(2+i), 1, "", "", "", 6)) // a1: 36 off 6
+	}
+	events = append(events,
+		model.MatchEvent{ID: "bc1", Seq: 8, Kind: "bowler_change", Innings: 1, BowlerID: "b2"},
+		model.MatchEvent{ID: "sw1", Seq: 9, Kind: "strike_swap", Innings: 1},
+		ball(10, 1, "", "", "", 6), // 42
+		ball(11, 1, "", "", "", 6), // 48
+		ball(12, 1, "", "", "", 4), // 48 -> 52 via FOUR
+	)
+	snap, err := ComputeMatchState(cfg, events)
+	if err != nil {
+		t.Fatalf("unexpected err: %v", err)
+	}
+	if snap.FlashEvent.Type != "FIFTY" {
+		t.Fatalf("expected FIFTY flash on boundary reaching 52, got %+v", snap.FlashEvent)
+	}
+	teamsMap := map[string]model.TeamSummary{"team-a": cfg.TeamA, "team-b": cfg.TeamB}
+	stat := ComputePlayerStats(teamsMap, cfg.Players, []model.MatchLiveSnapshot{snap}, "a2")
+	if stat == nil || stat.Matches != 1 || stat.Runs != 0 {
+		t.Fatalf("expected non-nil zero-run stat for a2, got %+v", stat)
+	}
+}
+
+// 16. Tie detection and Super Over automatic completion.
+func TestTieAndSuperOverAutoResult(t *testing.T) {
+	cfg := baseTestConfig()
+	cfg.OversLimit = 1
+	events := []model.MatchEvent{
+		{ID: "o1", Seq: 1, Kind: "openers_set", Innings: 1, StrikerID: "a1", NonStrikerID: "a2", BowlerID: "b1"},
+		ball(2, 1, "", "", "", 6),
+		{ID: "ie1", Seq: 3, Kind: "innings_end", Innings: 1},
+		{ID: "o2", Seq: 4, Kind: "openers_set", Innings: 2, StrikerID: "b1", NonStrikerID: "b2", BowlerID: "a1"},
+		ball(5, 2, "", "", "", 6),
+		{ID: "ie2", Seq: 6, Kind: "innings_end", Innings: 2},
+	}
+	snap, err := ComputeMatchState(cfg, events)
+	if err != nil {
+		t.Fatalf("unexpected err: %v", err)
+	}
+	if snap.ResultType != "TIE" || snap.ResultSummary != "Match Tied" {
+		t.Fatalf("expected Match Tied, got %s / %s", snap.ResultType, snap.ResultSummary)
+	}
+	events = append(events,
+		model.MatchEvent{ID: "so", Seq: 7, Kind: "super_over_start", Innings: 2, IsSuperOver: true},
+		model.MatchEvent{ID: "o3", Seq: 8, Kind: "openers_set", Innings: 3, IsSuperOver: true, StrikerID: "a1", NonStrikerID: "a2", BowlerID: "b1"},
+		model.MatchEvent{ID: "s1", Seq: 9, Kind: "ball", Innings: 3, IsSuperOver: true, RunsOffBat: 4, PenaltyType: "none", ByeType: "none"},
+		model.MatchEvent{ID: "ie3", Seq: 10, Kind: "innings_end", Innings: 3, IsSuperOver: true},
+		model.MatchEvent{ID: "o4", Seq: 11, Kind: "openers_set", Innings: 4, IsSuperOver: true, StrikerID: "b1", NonStrikerID: "b2", BowlerID: "a1"},
+		model.MatchEvent{ID: "s2", Seq: 12, Kind: "ball", Innings: 4, IsSuperOver: true, RunsOffBat: 6, PenaltyType: "none", ByeType: "none"},
+	)
+	snapSO, err := ComputeMatchState(cfg, events)
+	if err != nil {
+		t.Fatalf("unexpected super over err: %v", err)
+	}
+	if snapSO.Status != "COMPLETED" || snapSO.WinnerTeamID != "team-b" {
+		t.Fatalf("expected COMPLETED with team-b winning Super Over, got %s / %s (%s)", snapSO.Status, snapSO.WinnerTeamID, snapSO.ResultSummary)
+	}
+}

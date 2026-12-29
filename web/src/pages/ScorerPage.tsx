@@ -159,9 +159,11 @@ export default function ScorerPage() {
       if (err instanceof ApiError && err.status === 409 && err.snapshot) {
         setConflictSnap(err.snapshot);
       } else if (err instanceof ApiError && err.status === 422) {
-        // Invalid cricket rule: remove bad event from queue and show message
-        await removeQueuedEvents([event.id]);
-        setQueuedCount((c) => Math.max(0, c - 1));
+        // Invalid cricket rule: remove single failing event cleanly; if older queued events exist, let scorer retry/clear.
+        if (queued.length <= 1) {
+          await removeQueuedEvents([event.id]);
+          setQueuedCount(0);
+        }
         setSyncMsg(err.message);
       } else {
         setSyncMsg('Offline: queued locally');
@@ -251,7 +253,32 @@ export default function ScorerPage() {
       </header>
 
       <main className="mx-auto max-w-xl space-y-3 p-3">
-        {syncMsg && <div className="rounded-lg bg-amber-100 p-2.5 text-xs font-bold text-amber-900">{syncMsg}</div>}
+        {syncMsg && (
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-amber-100 p-2.5 text-xs font-bold text-amber-900">
+            <span>{syncMsg}</span>
+            {queuedCount > 0 && matchId && (
+              <div className="flex gap-1.5">
+                <button
+                  onClick={flushQueue}
+                  className="rounded bg-amber-600 px-2 py-1 text-[11px] font-bold text-white"
+                >
+                  Retry
+                </button>
+                <button
+                  onClick={async () => {
+                    const queued = await listQueuedEvents(matchId);
+                    await removeQueuedEvents(queued.map((q) => q.id));
+                    setQueuedCount(0);
+                    setSyncMsg('Pending offline queue cleared');
+                  }}
+                  className="rounded border border-amber-700 px-2 py-1 text-[11px] font-bold text-amber-900"
+                >
+                  Clear Queue
+                </button>
+              </div>
+            )}
+          </div>
+        )}
 
         {conflictSnap && (
           <div className="rounded-xl border-2 border-red-500 bg-white p-4 shadow">
@@ -445,7 +472,7 @@ export default function ScorerPage() {
                   .filter((id) => id !== selStriker)
                   .map((id) => (
                     <option key={id} value={id}>
-                      {playersMap[id]?.name || id} ({playersMap[id]?.name})
+                      {playersMap[id]?.name || id}
                     </option>
                   ))}
               </select>
