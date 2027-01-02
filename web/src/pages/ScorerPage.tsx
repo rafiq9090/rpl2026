@@ -249,7 +249,7 @@ export default function ScorerPage() {
               </span>
               <span className="text-sm font-bold tabular-nums">({activeSnap.score.overs || '0.0'} ov)</span>
               {activeSnap.isFreeHit && (
-                <span className="animate-pulse rounded bg-amber-400 px-1.5 py-0.5 text-[10px] font-black text-slate-950">
+                <span className="rounded bg-amber-400 px-1.5 py-0.5 text-[10px] font-black text-slate-950">
                   FREE HIT
                 </span>
               )}

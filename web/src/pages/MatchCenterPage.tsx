@@ -7,6 +7,7 @@ import { Avatar } from '../components/Avatar';
 import { BallChipPill } from '../components/BallChipPill';
 import { Navbar } from '../components/Navbar';
 import { RecentBallsStrip } from '../components/RecentBallsStrip';
+import { ScoringFlashBanner, useLiveFlash } from '../components/ScoringFlash';
 import { SponsorBanner } from '../components/SponsorBanner';
 
 type Tab = 'live' | 'scorecard' | 'commentary' | 'overs' | 'squads';
@@ -42,6 +43,7 @@ export function MatchCenterPage() {
   }, [id]);
 
   const { snapshot, status: sseStatus } = useMatchStream(id, initial);
+  const liveFlash = useLiveFlash(snapshot);
 
   if (error) {
     return (
@@ -72,8 +74,13 @@ export function MatchCenterPage() {
       <Navbar sseStatus={sseStatus} />
 
       <main className="mx-auto max-w-5xl space-y-4 px-3 py-4 sm:px-4">
-        {/* Sticky Cricbuzz Score Header */}
-        <section className="rounded-xl border border-slate-200 bg-white p-4 shadow-xs">
+        {/* Sticky Cricbuzz Score Header (overlay flash prevents any layout shift!) */}
+        <div className="relative overflow-hidden rounded-xl">
+          <ScoringFlashBanner flash={liveFlash.activeFlash} overlay />
+          <section
+            key={liveFlash.cardAnimClass ? `card-${liveFlash.effectKey}` : 'card-static'}
+            className={`rounded-xl border border-slate-200 bg-white p-4 shadow-xs transition-colors ${liveFlash.cardAnimClass}`}
+          >
           <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-500">
             <span className="font-semibold">
               Match #{snapshot.matchNumber} • {snapshot.stage} • {snapshot.venue}
@@ -87,13 +94,16 @@ export function MatchCenterPage() {
                 <div className="flex items-center gap-2">
                   <h1 className="text-lg font-extrabold text-slate-900 sm:text-xl">{snapshot.battingTeam.name}</h1>
                   {snapshot.isFreeHit && (
-                    <span className="animate-pulse rounded bg-amber-500 px-2 py-0.5 text-[11px] font-extrabold text-white">
+                    <span className="rpl-free-hit-badge rounded bg-amber-500 px-2 py-0.5 text-[11px] font-extrabold text-white">
                       FREE HIT
                     </span>
                   )}
                 </div>
                 <div className="flex items-baseline gap-2.5">
-                  <span className="text-3xl font-black tabular-nums text-slate-900">
+                  <span
+                    key={`score-${liveFlash.effectKey}`}
+                    className={`text-3xl font-black tabular-nums text-slate-900 ${liveFlash.hasScorePop ? 'rpl-score-pop' : ''}`}
+                  >
                     {snapshot.score.runs}/{snapshot.score.wickets}
                   </span>
                   <span className="text-base font-bold tabular-nums text-slate-600">({snapshot.score.overs} ov)</span>
@@ -138,7 +148,7 @@ export function MatchCenterPage() {
                   : `Overs limit: ${snapshot.oversLimit}`)}
             </div>
             {snapshot.recentBalls && snapshot.recentBalls.length > 0 && (
-              <RecentBallsStrip balls={snapshot.recentBalls} limit={12} showOverLabels />
+              <RecentBallsStrip balls={snapshot.recentBalls} limit={12} showOverLabels animateSeq={liveFlash.newestChipSeq} />
             )}
           </div>
           {snapshot.potmPlayerId && (() => {
@@ -154,7 +164,8 @@ export function MatchCenterPage() {
               </Link>
             );
           })()}
-        </section>
+          </section>
+        </div>
 
         <SponsorBanner sponsors={sponsors} placement="MATCH" />
 

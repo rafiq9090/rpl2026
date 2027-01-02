@@ -6,6 +6,7 @@ interface Props {
   balls?: BallChip[] | null;
   limit?: number;
   showOverLabels?: boolean;
+  animateSeq?: number | null;
 }
 
 function overGroupKey(overLabel?: string): string {
@@ -14,7 +15,7 @@ function overGroupKey(overLabel?: string): string {
   return Number.isNaN(idx) ? '' : String(idx + 1);
 }
 
-export function RecentBallsStrip({ balls, limit = 12, showOverLabels = true }: Props) {
+export function RecentBallsStrip({ balls, limit = 12, showOverLabels = true, animateSeq }: Props) {
   const scrollerRef = useRef<HTMLDivElement>(null);
   const sliced = (balls || []).slice(-limit);
   const lastSeq = sliced.length > 0 ? sliced[sliced.length - 1].seq : 0;
@@ -54,7 +55,9 @@ export function RecentBallsStrip({ balls, limit = 12, showOverLabels = true }: P
           )}
           <div className="flex items-center gap-1">
             {grp.items.map((c) => (
-              <BallChipPill key={c.seq} chip={c} />
+              <span key={c.seq} className={animateSeq === c.seq ? 'rpl-chip-pop' : undefined}>
+                <BallChipPill chip={c} />
+              </span>
             ))}
           </div>
         </div>
