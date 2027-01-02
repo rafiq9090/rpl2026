@@ -1,4 +1,4 @@
-import { Suspense, lazy } from 'react';
+import { Suspense, lazy, useEffect } from 'react';
 import { BrowserRouter, Route, Routes, useLocation } from 'react-router-dom';
 import { Footer } from './components/Footer';
 import { HomePage } from './pages/HomePage';
@@ -13,9 +13,28 @@ const AdminPage = lazy(() => import('./pages/AdminPage'));
 const ScorerPage = lazy(() => import('./pages/ScorerPage'));
 const OverlayPage = lazy(() => import('./pages/OverlayPage'));
 
+declare global {
+  interface Window {
+    gtag?: (...args: unknown[]) => void;
+  }
+}
+
 function AppShell() {
-  const { pathname } = useLocation();
+  const { pathname, search } = useLocation();
   const isOverlay = pathname.startsWith('/overlay/');
+
+  useEffect(() => {
+    const host = window.location.hostname;
+    if (host === 'localhost' || host === '127.0.0.1') return;
+    if (pathname.startsWith('/admin') || pathname.startsWith('/scorer/') || pathname.startsWith('/overlay/')) {
+      return;
+    }
+    window.gtag?.('event', 'page_view', {
+      page_path: pathname + search,
+      page_location: window.location.href,
+      page_title: document.title,
+    });
+  }, [pathname, search]);
 
   return (
     <div className="flex min-h-screen flex-col">
