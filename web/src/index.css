@@ -16,6 +16,14 @@
   font-family: 'Hind Siliguri', 'Inter', sans-serif;
 }
 
+.no-scrollbar {
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+
 /* ============================================================================
    RPL CINEMATIC TV-BROADCAST CRICKET ANIMATION SYSTEM (GPU-accelerated)
    ============================================================================ */

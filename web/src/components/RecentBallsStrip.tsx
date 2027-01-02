@@ -43,7 +43,7 @@ export function RecentBallsStrip({ balls, limit = 12, showOverLabels = true, ani
   return (
     <div
       ref={scrollerRef}
-      className="flex max-w-full flex-nowrap items-center gap-2 overflow-x-auto pb-0.5"
+      className="no-scrollbar flex max-w-full flex-nowrap items-center gap-2 overflow-x-auto pb-0.5"
     >
       {groups.map((grp, gIdx) => (
         <div key={`${grp.over}-${grp.items[0].seq}`} className="flex shrink-0 items-center gap-1.5">
