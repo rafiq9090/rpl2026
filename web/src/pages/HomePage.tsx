@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { apiFetch } from '../lib/api';
 import { useTournamentStream } from '../lib/sse';
@@ -25,41 +25,6 @@ export function HomePage() {
   const [leaderboards, setLeaderboards] = useState<Leaderboards | null>(null);
   const [sponsors, setSponsors] = useState<Sponsor[]>([]);
   const [error, setError] = useState('');
-  const prevScoresRef = useRef<Record<string, string> | null>(null);
-  const [pulsingIds, setPulsingIds] = useState<Record<string, number>>({});
-
-  useEffect(() => {
-    if (ticker.length === 0) return;
-    const nextMap: Record<string, string> = {};
-    const changed: string[] = [];
-    for (const m of ticker) {
-      const sig = `${m.teamAScore}|${m.teamAOvers}|${m.teamBScore}|${m.teamBOvers}`;
-      nextMap[m.matchId] = sig;
-      const lastChipKind = m.recentChips?.[m.recentChips.length - 1]?.kind;
-      const isBigEvent = lastChipKind === 'four' || lastChipKind === 'six' || lastChipKind === 'wicket';
-      if (isBigEvent && prevScoresRef.current && prevScoresRef.current[m.matchId] && prevScoresRef.current[m.matchId] !== sig) {
-        changed.push(m.matchId);
-      }
-    }
-    prevScoresRef.current = nextMap;
-    if (changed.length === 0) return;
-    const stamp = Date.now();
-    setPulsingIds((prev) => {
-      const copy = { ...prev };
-      for (const id of changed) copy[id] = stamp;
-      return copy;
-    });
-    const t = setTimeout(() => {
-      setPulsingIds((prev) => {
-        const copy = { ...prev };
-        for (const id of changed) {
-          if (copy[id] === stamp) delete copy[id];
-        }
-        return copy;
-      });
-    }, 800);
-    return () => clearTimeout(t);
-  }, [ticker]);
 
   useEffect(() => {
     let cancelled = false;
@@ -134,11 +99,9 @@ export function HomePage() {
             <div className="flex gap-3 overflow-x-auto pb-2">
               {ticker.map((m) => (
                 <Link
-                  key={`${m.matchId}-${pulsingIds[m.matchId] || 0}`}
+                  key={m.matchId}
                   to={`/match/${m.matchId}`}
-                  className={`min-w-[270px] max-w-[290px] shrink-0 rounded-lg border border-slate-200 bg-white p-3 shadow-xs transition hover:border-[#009270] ${
-                    pulsingIds[m.matchId] ? 'rpl-card-tick' : ''
-                  }`}
+                  className="min-w-[270px] max-w-[290px] shrink-0 rounded-lg border border-slate-200 bg-white p-3 shadow-xs transition hover:border-[#009270]"
                 >
                   <div className="mb-2 flex items-center justify-between text-[11px] font-semibold">
                     <span className="text-slate-500">
@@ -196,11 +159,8 @@ export function HomePage() {
           <div className="space-y-4 lg:col-span-2">
             {featured && (
               <Link
-                key={`feat-${featured.matchId}-${pulsingIds[featured.matchId] || 0}`}
                 to={`/match/${featured.matchId}`}
-                className={`block rounded-xl border border-slate-200 bg-white p-4 shadow-xs transition hover:border-[#009270] ${
-                  pulsingIds[featured.matchId] ? 'rpl-card-tick' : ''
-                }`}
+                className="block rounded-xl border border-slate-200 bg-white p-4 shadow-xs transition hover:border-[#009270]"
               >
                 <div className="mb-3 flex items-center justify-between">
                   <span className="text-xs font-bold uppercase tracking-wide text-slate-500">

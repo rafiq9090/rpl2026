@@ -202,7 +202,7 @@ export default function ScorerPage() {
   if (!activeSnap) return <div className="p-6 text-sm text-slate-500">Loading Scorer Pad…</div>;
 
   const curInnCard = activeSnap.innings.find((i) => i.inningsNumber === activeSnap.currentInnings);
-  const isInningsBreak = activeSnap.status === 'INNINGS_BREAK' || (Boolean(curInnCard?.isCompleted) && activeSnap.currentInnings % 2 === 1);
+  const isInningsBreak = Boolean(curInnCard?.isCompleted) && activeSnap.currentInnings % 2 === 1;
   const isMatchTied = activeSnap.resultType === 'TIE' || activeSnap.resultSummary === 'Match Tied' || activeSnap.resultSummary === 'Super Over Tied';
   const isMatchCompleted = activeSnap.status === 'COMPLETED';
   const nextInningsNum = isInningsBreak ? activeSnap.currentInnings + 1 : activeSnap.currentInnings;

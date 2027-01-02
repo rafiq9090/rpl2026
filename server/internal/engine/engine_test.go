@@ -495,3 +495,28 @@ func TestTieAndSuperOverAutoResult(t *testing.T) {
 		t.Fatalf("expected COMPLETED with team-b winning Super Over, got %s / %s (%s)", snapSO.Status, snapSO.WinnerTeamID, snapSO.ResultSummary)
 	}
 }
+
+// 17. Starting Innings 2 after INNINGS_BREAK must transition status back to LIVE.
+func TestSecondInningsResumesLiveFromBreak(t *testing.T) {
+	cfg := baseTestConfig()
+	cfg.Status = "INNINGS_BREAK"
+	events := []model.MatchEvent{
+		{ID: "o1", Seq: 1, Kind: "openers_set", Innings: 1, StrikerID: "a1", NonStrikerID: "a2", BowlerID: "b1"},
+		ball(2, 1, "", "", "", 6),
+		{ID: "ie1", Seq: 3, Kind: "innings_end", Innings: 1},
+		{ID: "o2", Seq: 4, Kind: "openers_set", Innings: 2, StrikerID: "b1", NonStrikerID: "b2", BowlerID: "a1"},
+	}
+	snap, err := ComputeMatchState(cfg, events)
+	if err != nil {
+		t.Fatalf("unexpected err: %v", err)
+	}
+	if snap.Status != "LIVE" {
+		t.Fatalf("expected status=LIVE after 2nd innings openers_set, got %s", snap.Status)
+	}
+	if snap.CurrentInnings != 2 || snap.Target != 7 {
+		t.Fatalf("expected innings=2, target=7, got innings=%d target=%d", snap.CurrentInnings, snap.Target)
+	}
+	if snap.NeedsOpeners {
+		t.Fatalf("expected needsOpeners=false after 2nd innings openers_set")
+	}
+}

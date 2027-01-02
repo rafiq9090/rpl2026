@@ -774,6 +774,11 @@ func ComputeMatchState(cfg model.MatchConfig, events []model.MatchEvent) (model.
 			}
 		}
 
+		// Ensure status transitions back from INNINGS_BREAK to LIVE as soon as the next innings is active and incomplete.
+		if !activeInn.completed && snap.Status == "INNINGS_BREAK" {
+			snap.Status = "LIVE"
+		}
+
 		// Derive automatic match result when Innings 2 or an even Super Over completes
 		if activeInn.number >= 2 && activeInn.number%2 == 0 && activeInn.completed && activeInn.target > 0 {
 			suffix := ""
