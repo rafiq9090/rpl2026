@@ -175,6 +175,14 @@ func main() {
 			playerID := fmt.Sprintf("p_%s_%02d", strings.ReplaceAll(tm.ID, "-", "_"), pl.No)
 			engPlayer := deriveEnglishName(pl.Image, pl.NameBn)
 			role := mapRole(pl.Role)
+			isCap := 0
+			if strings.Contains(pl.NameBn, "(C)") {
+				isCap = 1
+			}
+			isWK := 0
+			if role == "WK_BATTER" {
+				isWK = 1
+			}
 
 			srcImg := filepath.Join(*rootFlag, "Teams", tm.FolderName, filepath.FromSlash(pl.Image))
 			smURL := ""
@@ -189,13 +197,14 @@ func main() {
 			}
 
 			if _, err := tx.ExecContext(ctx, `
-				INSERT INTO players (id, team_id, season_id, name, name_bn, role, category, address, photo_sm_url, photo_md_url, created_at)
-				VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+				INSERT INTO players (id, team_id, season_id, name, name_bn, role, category, address, photo_sm_url, photo_md_url, is_captain, is_wk, created_at)
+				VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 				ON CONFLICT(id) DO UPDATE SET
 					team_id=excluded.team_id, name=excluded.name, name_bn=excluded.name_bn,
 					role=excluded.role, category=excluded.category, address=excluded.address,
-					photo_sm_url=excluded.photo_sm_url, photo_md_url=excluded.photo_md_url
-			`, playerID, tm.ID, cfg.SeasonID, engPlayer, pl.NameBn, role, pl.Category, pl.Address, smURL, mdURL, now); err != nil {
+					photo_sm_url=excluded.photo_sm_url, photo_md_url=excluded.photo_md_url,
+					is_captain=excluded.is_captain, is_wk=excluded.is_wk
+			`, playerID, tm.ID, cfg.SeasonID, engPlayer, pl.NameBn, role, pl.Category, pl.Address, smURL, mdURL, isCap, isWK, now); err != nil {
 				log.Fatalf("upsert player %s: %v", playerID, err)
 			}
 
@@ -229,13 +238,41 @@ func splitTeamName(raw string) (string, string) {
 func deriveEnglishName(imagePath, fallback string) string {
 	base := filepath.Base(imagePath)
 	base = strings.TrimSuffix(base, filepath.Ext(base))
-	// Format: 01_Icon_Foysal or 02_A_Plus_Riyad
+	// Format: 01_Icon_Fazle_Rabbi | 02_A_Plus_Riyad | 04_B_Sha_Jalal_VC | 13_K_Rihan_C | 04_B_Saiful_Bowler
 	parts := strings.Split(base, "_")
+	start := 0
 	if len(parts) >= 2 {
-		name := parts[len(parts)-1]
-		if name != "" {
-			return name
+		if len(parts[0]) == 2 && parts[0][0] >= '0' && parts[0][0] <= '9' && parts[0][1] >= '0' && parts[0][1] <= '9' {
+			start = 1
 		}
+		if start+1 < len(parts) && strings.EqualFold(parts[start], "A") && strings.EqualFold(parts[start+1], "Plus") {
+			start += 2
+		} else if start < len(parts) && (strings.EqualFold(parts[start], "Icon") || len(parts[start]) == 1) {
+			start++
+		}
+	}
+	end := len(parts)
+	for end > start {
+		tok := strings.ToUpper(parts[end-1])
+		if tok == "C" || tok == "VC" || tok == "WK" || tok == "BOWLER" {
+			end--
+			continue
+		}
+		break
+	}
+	if start < end {
+		name := strings.Join(parts[start:end], " ")
+		switch name {
+		case "Al Amin":
+			return "Al-Amin"
+		case "Sha Jalal":
+			return "Shah Jalal"
+		case "Rihan":
+			if strings.Contains(fallback, "স্বপন") {
+				return "Rihan Swapon"
+			}
+		}
+		return name
 	}
 	clean := nonAlpha.ReplaceAllString(strings.ToLower(base), " ")
 	clean = strings.TrimSpace(clean)
@@ -253,7 +290,7 @@ func mapRole(roleBn string) string {
 		return "BOWLER"
 	case "অলরাউন্ডার":
 		return "ALL_ROUNDER"
-	case "উইকেটরক্ষক":
+	case "উইকেটরক্ষক", "উইকেট কিপার":
 		return "WK_BATTER"
 	default:
 		return "ALL_ROUNDER"
